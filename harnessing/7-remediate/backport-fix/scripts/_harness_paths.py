@@ -244,7 +244,7 @@ def validate_with_file(document: Path, schema_file: Path) -> tuple[bool, str]:
     network. A schema that can't be read or resolved fails the validation.
     """
     import json
-    from urllib.parse import urldefrag
+    from urllib.parse import urldefrag, urljoin
 
     from jsonschema import FormatChecker
     from jsonschema.exceptions import SchemaError
@@ -260,7 +260,8 @@ def validate_with_file(document: Path, schema_file: Path) -> tuple[bool, str]:
     except (OSError, ValueError) as error:
         return False, f"cannot read the schema or document: {type(error).__name__}"
     spec = specification_with(schema.get("$schema", ""), default=DRAFT202012)
-    id_dir = str(schema.get("$id", "")).rsplit("/", 1)[0] + "/" if "$id" in schema else ""
+    # The $id's directory, dot-segments removed the way $ref resolution removes them.
+    id_dir = urljoin(str(schema["$id"]), ".") if "$id" in schema else ""
 
     def retrieve(uri: str) -> Resource:
         target = urldefrag(uri).url

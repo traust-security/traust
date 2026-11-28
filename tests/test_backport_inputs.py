@@ -396,6 +396,26 @@ def test_an_operator_schema_file_resolves_nested_refs_and_its_dialect(tmp_path):
     assert paths.validate_with_file(doc, draft7)[0] is False
 
 
+def test_an_id_with_dot_segments_still_resolves_its_siblings(tmp_path):
+    # Qodo #464: `$id: …/v1/../root.json` resolves `child.json` under `…/schemas/`.
+    paths = _load("_harness_paths.py")
+    (tmp_path / "child.json").write_text(json.dumps({"type": "string", "minLength": 3}))
+    schema = tmp_path / "root.json"
+    schema.write_text(
+        json.dumps(
+            {
+                "$id": "https://example.test/schemas/v1/../root.json",
+                "properties": {"name": {"$ref": "child.json"}},
+            }
+        )
+    )
+    doc = tmp_path / "doc.json"
+    doc.write_text(json.dumps({"name": "okay"}))
+    assert paths.validate_with_file(doc, schema)[0]
+    doc.write_text(json.dumps({"name": "x"}))
+    assert not paths.validate_with_file(doc, schema)[0]
+
+
 def test_the_real_remediation_contract_validates_as_a_file(tmp_path):
     # The shipped contract's sibling $ref (report.schema.json, under its $id) resolves.
     from traust_core.v1 import contracts  # tests may; the skill reaches Core via the CLI
