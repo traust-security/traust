@@ -352,6 +352,60 @@ def test_an_operator_schema_file_is_checked_as_given(tmp_path):
     assert not paths.validate_with_file(doc, schema)[0]
 
 
+def test_an_operator_schema_file_fails_validation_rather_than_crashing(tmp_path):
+    # Qodo #464: malformed JSON or an unresolved $ref escaped as an exception, so
+    # make_remediation never reached its cleanup.
+    paths = _load("_harness_paths.py")
+    doc = tmp_path / "doc.json"
+    doc.write_text("{}")
+    broken = tmp_path / "broken.schema.json"
+    broken.write_text("{not json")
+    assert paths.validate_with_file(doc, broken)[0] is False
+    dangling = tmp_path / "dangling.schema.json"
+    dangling.write_text(json.dumps({"$ref": "missing.schema.json"}))
+    assert paths.validate_with_file(doc, dangling)[0] is False
+    escaping = tmp_path / "escaping.schema.json"
+    escaping.write_text(json.dumps({"$ref": "../outside.schema.json"}))
+    (tmp_path.parent / "outside.schema.json").write_text(json.dumps({}))
+    assert paths.validate_with_file(doc, escaping)[0] is False
+
+
+def test_an_operator_schema_file_resolves_nested_refs_and_its_dialect(tmp_path):
+    # Qodo #464: refs were reduced to their basename, and every schema ran as 2020-12.
+    paths = _load("_harness_paths.py")
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / "part.schema.json").write_text(
+        json.dumps({"type": "string", "minLength": 3})
+    )
+    (tmp_path / "part.schema.json").write_text(json.dumps({"type": "string"}))  # a decoy
+    nested = tmp_path / "nested-ref.schema.json"
+    nested.write_text(json.dumps({"properties": {"name": {"$ref": "nested/part.schema.json"}}}))
+    doc = tmp_path / "doc.json"
+    doc.write_text(json.dumps({"name": "x"}))
+    assert paths.validate_with_file(doc, nested)[0] is False
+    draft7 = tmp_path / "draft7.schema.json"
+    draft7.write_text(
+        json.dumps(
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "dependencies": {"fork": ["fix_branch"]},
+            }
+        )
+    )
+    doc.write_text(json.dumps({"fork": "x"}))
+    assert paths.validate_with_file(doc, draft7)[0] is False
+
+
+def test_the_real_remediation_contract_validates_as_a_file(tmp_path):
+    # The shipped contract's sibling $ref (report.schema.json, under its $id) resolves.
+    from traust_core.v1 import contracts  # tests may; the skill reaches Core via the CLI
+
+    paths = _load("_harness_paths.py")
+    fixture = _SKILL.parent / "test-data" / "example-widget.f001-remediation.json"
+    passed, output = paths.validate_with_file(fixture, contracts.schema_path("remediation"))
+    assert passed, output
+
+
 def test_no_skill_script_reads_traust_contracts_directly():
     # tests/test_engine_imports.py only sees literal module names; the skill used to
     # import traust_contracts through a variable, so check the text as well.

@@ -238,32 +238,53 @@ def validate_with_core(document: Path, schema: str) -> tuple[bool, str] | None:
 def validate_with_file(document: Path, schema_file: Path) -> tuple[bool, str]:
     """Check `document` against an operator-supplied schema file.
 
-    Sibling `$ref`s (the remediation contract references report.schema.json)
-    resolve from the schema file's own directory, never from the network.
+    The schema's own `$schema` dialect is used (2020-12 when it declares none).
+    Relative `$ref`s, and absolute ones under the schema's `$id` directory, resolve
+    to files inside the schema file's directory, never elsewhere and never from the
+    network. A schema that can't be read or resolved fails the validation.
     """
     import json
+    from urllib.parse import urldefrag
 
-    from jsonschema import Draft202012Validator, FormatChecker
+    from jsonschema import FormatChecker
+    from jsonschema.exceptions import SchemaError
+    from jsonschema.validators import Draft202012Validator, validator_for
     from referencing import Registry, Resource
-    from referencing.jsonschema import DRAFT202012
+    from referencing.exceptions import Unresolvable
+    from referencing.jsonschema import DRAFT202012, specification_with
 
     base = Path(schema_file).resolve().parent
-    schema = json.loads(Path(schema_file).read_text(encoding="utf-8"))
+    try:
+        schema = json.loads(Path(schema_file).read_text(encoding="utf-8"))
+        data = json.loads(Path(document).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return False, f"cannot read the schema or document: {type(error).__name__}"
+    spec = specification_with(schema.get("$schema", ""), default=DRAFT202012)
+    id_dir = str(schema.get("$id", "")).rsplit("/", 1)[0] + "/" if "$id" in schema else ""
 
     def retrieve(uri: str) -> Resource:
-        path = (base / Path(uri).name).resolve()
-        if path.parent != base or not path.is_file():
-            raise LookupError(f"unresolvable $ref outside the schema directory: {uri}")
+        target = urldefrag(uri).url
+        if id_dir and target.startswith(id_dir):
+            target = target[len(id_dir) :]
+        if "://" in target:
+            raise LookupError("a $ref outside the schema's directory is not resolved")
+        path = (base / target).resolve()
+        if base not in path.parents or not path.is_file():
+            raise LookupError("a $ref outside the schema's directory is not resolved")
         return Resource.from_contents(
-            json.loads(path.read_text(encoding="utf-8")), default_specification=DRAFT202012
+            json.loads(path.read_text(encoding="utf-8")), default_specification=spec
         )
 
-    validator = Draft202012Validator(
-        schema, registry=Registry(retrieve=retrieve), format_checker=FormatChecker()
-    )
-    data = json.loads(Path(document).read_text(encoding="utf-8"))
-    errors = [
-        f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: fails {e.validator}"
-        for e in validator.iter_errors(data)
-    ]
+    try:
+        cls = validator_for(schema, default=Draft202012Validator)
+        cls.check_schema(schema)
+        validator = cls(
+            schema, registry=Registry(retrieve=retrieve), format_checker=FormatChecker()
+        )
+        errors = [
+            f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: fails {e.validator}"
+            for e in validator.iter_errors(data)
+        ]
+    except (SchemaError, Unresolvable, LookupError, ValueError, OSError) as error:
+        return False, f"the schema can't be used: {type(error).__name__}"
     return not errors, "\n".join(errors) or "ALL PASSED"

@@ -28,7 +28,7 @@ validate_json() {
   # schema file from an installed package or a sibling checkout.
   local report="$1" schema_name="${2:-}"
   local tpy="" cand
-  for cand in python3 "$WORKSPACE/traust/.venv/bin/python"; do
+  for cand in "$HARNESS_ROOT/.venv/bin/python" python3; do
     if (cd / && "$cand" -I -c "import traust.cli.groups.reporting") 2>/dev/null; then tpy="$cand"; break; fi
   done
   if [[ -z "$tpy" ]]; then

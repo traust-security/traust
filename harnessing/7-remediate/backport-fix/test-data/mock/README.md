@@ -13,8 +13,10 @@ deliver, emitter, or schema.
 
 ## Prerequisites
 
-- `python3` with `pyyaml` + `jsonschema` importable
-  (`pip install pyyaml jsonschema`, or use a venv on `PATH`)
+- `python3` with `pyyaml` + `jsonschema` importable, and the harness installed
+  (`uv sync` in this checkout: the seams validate through `traust.cli reporting
+  validate`, i.e. traust-core, using `<checkout>/.venv/bin/python` or a `python3`
+  that imports traust; with neither, validation fails closed)
 - `git`
 - Optional, enables the strongest checks: the Amalgamator checkout as a
   workspace sibling (`../../amalgamator` relative to this repo, override
