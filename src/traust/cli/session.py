@@ -382,6 +382,7 @@ def run(argv: list[str] | None = None) -> int:
     kind = RECORDING_SKILLS.get(args.skill)
     triage_source: UUID | None = None
     triage_ref: GitSha | None = None
+    ordered_target: ComponentTarget | None = None
     full_sweep_repo: UUID | None = None
     verification_item: UUID | None = None
     try:
@@ -396,6 +397,14 @@ def run(argv: list[str] | None = None) -> int:
                 raise ValidationError("manual recording sessions do not have a worker lease")
         elif args.lease_generation is not None:
             raise ValidationError("--lease-generation is only for ordered recording sessions")
+        # The engine substitutes no target fields into the pack command: a scoped order's
+        # component target comes from the order itself, and a command-line target must agree.
+        if (
+            order_id is not None
+            and kind is not None
+            and args.skill not in {"triage", "verify-remediation"}
+        ):
+            ordered_target = _ordered_component_target(order_id, args)
         # Scoped recording writers authorize before reading the order's prior output.
         before = (
             set()
@@ -559,24 +568,39 @@ def run(argv: list[str] | None = None) -> int:
                     )
                     return answer(JobResult.refused(OrderReason.UNRESOLVED_TARGET))
                 core = load(args.config_home)
-                try:
-                    resolved_target = core.services().component_targets.resolve(
-                        ComponentTargetRequest(
-                            purl=args.purl,
-                            repository=args.repo,
-                            commit=args.sha,
-                            release_ref=args.release_ref,
-                            module_path=args.module_path,
-                            provenance_record=provenance_record,
-                        ),
-                        workspace.path,
-                    )
-                except UnresolvedTargetError as e:
-                    print(
-                        f"run {args.run_id}: {OrderReason.UNRESOLVED_TARGET}: {e}",
-                        file=sys.stderr,
-                    )
-                    return answer(JobResult.refused(OrderReason.UNRESOLVED_TARGET))
+                if ordered_target is not None:
+                    # Core verified it when the order was planned; the worker holds no provenance.
+                    resolved_target = ordered_target
+                else:
+                    try:
+                        resolved_target = core.services().component_targets.resolve(
+                            ComponentTargetRequest(
+                                purl=args.purl,
+                                repository=_target_repository(args.repo, core),
+                                commit=args.sha,
+                                release_ref=args.release_ref,
+                                module_path=args.module_path,
+                                provenance_record=provenance_record,
+                            ),
+                            workspace.path,
+                        )
+                    except UnresolvedTargetError as e:
+                        print(
+                            f"run {args.run_id}: {OrderReason.UNRESOLVED_TARGET}: {e}",
+                            file=sys.stderr,
+                        )
+                        return answer(JobResult.refused(OrderReason.UNRESOLVED_TARGET))
+                if order_id is not None and kind is not None:
+                    # The pre-run snapshot takes the same target scope as the post-run lookup, so
+                    # a retry's earlier component assessments are not reported as newly written.
+                    try:
+                        before = _recorded(order_id, kind, args, expected_target=resolved_target)
+                    except (TraustError, OSError) as e:
+                        print(
+                            f"run {args.run_id}: recorded-assessment lookup: {type(e).__name__}",
+                            file=sys.stderr,
+                        )
+                        return answer(JobResult.failed(OrderReason.RUNNER_CRASHED))
                 fd, tmp_name = tempfile.mkstemp(prefix="traust-target-", suffix=".json")
                 target_json_path = Path(tmp_name)
                 try:
@@ -584,7 +608,7 @@ def run(argv: list[str] | None = None) -> int:
                         handle.write(
                             resolved_target.model_dump_json(indent=2, exclude_none=True) + "\n"
                         )
-                    target_json_path.chmod(0o444)
+                    target_json_path.chmod(0o400)  # read-only, and only for this user
                 except BaseException:
                     target_json_path.unlink(missing_ok=True)
                     raise
@@ -825,6 +849,42 @@ def _triage_source(
     if ref.repository_id != order.repository_id:
         raise ValidationError("triage audit is outside the leased repository")
     return audit.id, GitSha.parse(ref.sha), ()
+
+
+def _target_repository(repo: str, core: Context) -> str:
+    """The repository URL as `assessments prepare` resolves it: normalized when https."""
+    return (
+        str(HttpsRepoUrl.parse(repo, core.config.forge_hosts))
+        if repo.startswith("https://")
+        else repo
+    )
+
+
+def _ordered_component_target(order_id: UUID, args: argparse.Namespace) -> ComponentTarget | None:
+    """The verified component target a scoped order was planned with, filled into `args`;
+    None for a whole-repository order. A command-line target must agree with the order's."""
+    core = load(args.config_home)
+    services = core.services()
+    order = services.ops.get(order_id)
+    if order.target_purl is None:
+        if args.purl:
+            raise ValidationError("a whole-repository order takes no --purl")
+        return None
+    target = services.ops.manifest(order_id).component_target
+    if target is None:
+        raise ValidationError(f"order {order_id} is scoped but holds no verified component target")
+    if args.purl and canonical_component_purl(args.purl) != canonical_component_purl(target.purl):
+        raise ValidationError("--purl differs from the order's component target")
+    if args.sha and args.sha.strip().lower() != target.commit:
+        raise ValidationError("--sha differs from the order's component target")
+    if args.repo and _target_repository(args.repo, core).rstrip("/") != target.repository.rstrip(
+        "/"
+    ):
+        raise ValidationError("--repo differs from the order's component target")
+    args.purl, args.sha = target.purl, target.commit
+    args.repo = args.repo or target.repository
+    args.module_path, args.release_ref = target.module_path, target.release_ref
+    return target
 
 
 def _recorded(

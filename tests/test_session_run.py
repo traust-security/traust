@@ -390,6 +390,7 @@ def leased_core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         lease_generation=GENERATION,
         state="leased",
         lease_expires_at=NOW + timedelta(minutes=5),
+        target_purl=None,  # a whole-repository order, as RunOrder carries it
     )
 
     def get(order_id: UUID) -> SimpleNamespace:
