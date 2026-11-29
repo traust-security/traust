@@ -180,7 +180,7 @@ stamping or invent a canonical-audit intake command to hide that gap.
 
 ### Component PURL audits
 
-`traust assessments prepare` and `traust session run` accept component PURL targets pinned to a 40- or 64-char hex `--sha` (plus optional `--release-ref`, `--module-path` including `"."` for root-published packages, and `--provenance-json <path>` for an independently authenticated provenance envelope verified by Core's configured `ProvenanceVerifier`). `traust reporting record` accepts 40- or 64-char hex `--sha` and verifies `--purl` against `metadata.target.purl`.
+`traust assessments prepare` and `traust session run` accept component PURL targets pinned to a 40- or 64-char hex `--sha` (plus optional `--release-ref`, `--module-path` including `"."` for root-published packages, and `--provenance-json <path>` for an independently authenticated provenance envelope verified by Core's configured `ProvenanceVerifier`). `traust reporting record` accepts 40- or 64-char hex `--sha` and verifies `--purl` against `metadata.target.purl`. An ordered `traust session run` takes a scoped order's component target from the order's run manifest (the engine substitutes no target fields into the pack command); a command-line `--purl`, `--sha` or `--repo` must agree with it, and a whole-repository order takes no `--purl`. `traust repo release` releases a `--keep` workspace when given the same `--keep` globs (the forge archive served it); `--checkout` on `assessments prepare` requires `--purl`.
 
 ### Shareable-output redaction
 

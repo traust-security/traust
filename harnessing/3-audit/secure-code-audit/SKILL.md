@@ -17,6 +17,7 @@ allowed-tools:
   - Bash(file:*)
   - Bash(jq:*)
   - Bash(traust repo checkout:*)
+  - Bash(traust repo release:*)
   - Bash(traust findings find:*)
   - Bash(git fetch:*)
   - Bash(git checkout:*)
@@ -1515,7 +1516,7 @@ findings/multicluster-engine/kube-rbac-proxy/kube-rbac-proxy-security-audit.json
 
 ### Report File Name
 
-Each whole-repository report file must be named `<repo-name>-security-audit.json`. Each component PURL report file must be named `<repo-name>--<purl-slug>-security-audit.json` (where `<purl-slug>` normalizes the full canonical versioned PURL after `pkg:` — type, namespace, name, and `@version` — to `[A-Za-z0-9._-]`; when the normalized slug exceeds 64 characters, use `<slug[:51]>-<sha256(canonical_purl)[:12]>` after trimming any trailing `-` on the 51-char prefix, e.g. `spring-framework--maven-org.springframework-spring-beans-7.1.0-security-audit.json`) so two child PURLs or two versions of the same package never overwrite each other even for long coordinates.
+Each whole-repository report file must be named `<repo-name>-security-audit.json`. Each component PURL report file must be named `<repo-name>--<purl-slug>-security-audit.json` (where `<purl-slug>` normalizes the full canonical versioned PURL after `pkg:` — type, namespace, name, and `@version` — to `[A-Za-z0-9._-]`; truncated to 51 characters with any trailing `-` trimmed, and **always** followed by `-<sha256(canonical_purl)[:12]>`, because the normalization is lossy: `lib@1.0+build` and `lib@1.0-build` normalize alike, e.g. `spring-framework--maven-org.springframework-spring-beans-7.1.0-<12 hex>-security-audit.json`) so two child PURLs or two versions of the same package never overwrite each other.
 ### Finding IDs
 
 Every finding `id` must be **globally unique across the entire campaign**, not just within its own report, so that a finding can be located by ID alone without first knowing which repository it belongs to. Use the canonical format:

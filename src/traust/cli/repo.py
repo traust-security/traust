@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from traust_core.v1.context import CheckoutRequest, Workspace
+from traust_core.v1.errors import ValidationError
 from traust_core.v1.models.values import GitSha, HttpsRepoUrl, LocalRepoUrl
 
 from traust.cli._doors import parser, run
@@ -27,8 +28,9 @@ def checkout(argv: list[str] | None = None) -> int:
         "checkout",
         "Print the path of a commit's checked-out workspace, through core's checkout service "
         "(the mirror cache), for skills and hand runs. Release a `--shared` workspace with "
-        "`traust repo release --shared` when done (do not manually delete shared worktrees); "
-        "a session (`traust session run --checkout`) releases its own when it ends.",
+        "`traust repo release --shared` when done (do not manually delete shared worktrees), "
+        "and a `--keep` workspace with `traust repo release --keep …` (same globs); a session "
+        "(`traust session run --checkout`) releases its own when it ends.",
     )
     ap.add_argument("url", help="https URL or local path of the repository")
     ap.add_argument("--ref", required=True, help="the commit's full sha")
@@ -85,6 +87,13 @@ def release(argv: list[str] | None = None) -> int:
         action="store_true",
         help="release a ref-counted shared read-only worktree",
     )
+    ap.add_argument(
+        "--keep",
+        action="append",
+        metavar="GLOB",
+        help="the keep globs the workspace was checked out with (repeatable): a kept-files "
+        "workspace came from the forge archive, so release goes there",
+    )
     args = ap.parse_args(argv)
 
     def call() -> None:
@@ -95,11 +104,21 @@ def release(argv: list[str] | None = None) -> int:
             if is_https
             else LocalRepoUrl.parse(args.url)
         )
+        if args.keep and args.shared:
+            raise ValidationError("a --keep workspace is never shared")
+        # The provider that served the checkout, by checkout's own rule: a local origin is
+        # git-local, a keep set the forge archive, anything else the mirror.
+        if not is_https:
+            provider = "git-local"
+        elif args.keep:
+            provider = "forge-archive"
+        else:
+            provider = "git-mirror"
         workspace = Workspace(
             repo=repo,
             sha=GitSha.parse(args.ref),
             path=args.path,
-            provider="git-mirror" if is_https else "git-local",
+            provider=provider,
             shared=args.shared,
         )
         core.services().checkouts.release(workspace)

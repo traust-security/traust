@@ -270,4 +270,9 @@ def load_provenance_json(path: Path) -> DsseEnvelope:
     try:
         return DsseEnvelope.model_validate(data)
     except ModelValidationError as exc:
-        raise ValidationError(f"--provenance-json {path} is not a DSSE envelope: {exc}") from exc
+        # Name the offending fields only: pydantic's message repeats the rejected input values,
+        # which are the caller's provenance content. The full error stays as the cause.
+        fields = sorted({".".join(str(p) for p in err["loc"]) or "<root>" for err in exc.errors()})
+        raise ValidationError(
+            f"--provenance-json {path} is not a DSSE envelope (invalid: {', '.join(fields)})"
+        ) from exc
