@@ -119,6 +119,8 @@ REPORTING_SKILLS = frozenset({"remediate-finding"})
 # These skills may record, but their session need not produce a report to succeed.
 OPTIONAL_RECORDING_SKILLS = frozenset({"threat-model", "recall-benchmark"})
 BOUND_SKILLS = RECORDING_SKILLS.keys() | REPORTING_SKILLS | OPTIONAL_RECORDING_SKILLS
+# The component-target flags this runner passes the agent; none may come from the skill args.
+TARGET_FLAGS = ("--purl", "--target-json", "--commit", "--module-path", "--release-ref", "--sha")
 
 
 class _Tokens(Dto):
@@ -401,7 +403,7 @@ def run(argv: list[str] | None = None) -> int:
         # component target comes from the order itself, and a command-line target must agree.
         if (
             order_id is not None
-            and kind is not None
+            and args.skill in BOUND_SKILLS
             and args.skill not in {"triage", "verify-remediation"}
         ):
             ordered_target = _ordered_component_target(order_id, args)
@@ -532,6 +534,20 @@ def run(argv: list[str] | None = None) -> int:
         # generation; it cannot read a newer claim to label an older session's output.
         extra = [*extra, "--lease-generation", str(args.lease_generation)]
     usage: tuple[ModelUsage, ...] = ()
+    if args.purl and any(
+        name.startswith("--")
+        and len(name) > 2
+        and any(flag.startswith(name) for flag in TARGET_FLAGS)
+        for name in (arg.partition("=")[0] for arg in extra)
+    ):
+        # The verified target flags come from this runner; a second target after `--`
+        # (including an abbreviation or --flag=value) would hand the agent a conflicting one.
+        print(
+            f"run {args.run_id}: {OrderReason.BAD_REQUEST}: "
+            "target flags must not follow the skill arguments",
+            file=sys.stderr,
+        )
+        return answer(JobResult.failed(OrderReason.BAD_REQUEST))
     if args.purl and (not args.sha or not args.repo):
         print(
             f"run {args.run_id}: {OrderReason.UNRESOLVED_TARGET}: "

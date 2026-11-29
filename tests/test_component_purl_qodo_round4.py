@@ -427,3 +427,106 @@ def test_component_report_names_always_carry_the_purl_hash() -> None:
     # The slug is lossy (`@1.0+build` and `@1.0-build` normalize alike): the hash is unconditional.
     assert "**always** followed by `-<sha256(canonical_purl)[:12]>`" in rule
     assert "exceeds 64 characters" not in rule
+
+
+def test_a_rejected_provenance_key_cannot_forge_an_error_line(
+    spring: SimpleNamespace, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "forged-key.json"
+    envelope = {
+        "payload": "eA==",
+        "payloadType": "application/vnd.in-toto+json",
+        "signatures": [],
+        "x\nERROR: forged line": 1,
+    }
+    bad.write_text(json.dumps(envelope), encoding="utf-8")
+    capsys.readouterr()
+    argv = ["--config-home", str(spring.home), "--repo-url", REPO_URL, "--kind", "secure_code"]
+    rc = assessments.prepare(
+        [
+            *argv,
+            "--purl",
+            BEANS,
+            "--sha",
+            spring.sha,
+            "--provenance-json",
+            str(bad),
+            "--checkout",
+            str(spring.checkout),
+        ]
+    )
+    err = capsys.readouterr().err
+    assert rc != 0 and "not a DSSE envelope" in err
+    assert not any(line.startswith("ERROR: forged") for line in err.splitlines())
+
+
+def _scoped(spring: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, commands: list[str]) -> None:
+    real_load = session.load
+
+    def scoped_load(home):
+        core = real_load(home)
+        services = core.services()
+        fake = SimpleNamespace(**{k: getattr(services, k) for k in ("portfolio", "assessment")})
+        fake.ops = _Order(_target(spring.sha)).ops()
+        return SimpleNamespace(config=core.config, services=lambda: fake)
+
+    def fake_session(cmd, skill, env):
+        commands.append(cmd[-1])
+        return SimpleNamespace(returncode=0), ()
+
+    monkeypatch.setattr(session, "load", scoped_load)
+    monkeypatch.setattr(session, "session", fake_session)
+    monkeypatch.setattr(session, "_check_session_claim", lambda _order, _args: None)
+
+
+def test_an_ordered_optional_recording_skill_is_bound_to_the_order_target(
+    spring: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands: list[str] = []
+    _scoped(spring, monkeypatch, commands)
+    pack = [
+        "--config-home",
+        str(spring.home),
+        "--skill",
+        "threat-model",  # outside RECORDING_SKILLS
+        "--role",
+        "audit",
+        "--repo",
+        REPO_URL,
+        "--run-id",
+        str(uuid4()),
+        "--lease-generation",
+        "3",
+    ]
+    capsys.readouterr()
+    # A conflicting command-line target is refused before any session.
+    assert session.run([*pack, "--purl", BEANS.replace("7.1.0", "7.0.9"), "--sha", spring.sha])
+    assert commands == []
+    # An omitted target is filled from the scoped order's manifest.
+    session.run(pack)
+    assert len(commands) == 1 and f"--purl {BEANS}" in commands[0]
+
+
+@pytest.mark.parametrize(
+    "smuggled",
+    [
+        ["--purl", "pkg:maven/org.example/other@1.0"],
+        ["--target-json=/tmp/forged.json"],
+        ["--targ", "/tmp/forged.json"],
+    ],
+    ids=["flag", "equals form", "abbreviation"],
+)
+def test_a_target_after_the_skill_separator_is_refused(
+    spring: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    smuggled: list[str],
+) -> None:
+    monkeypatch.setattr(session, "session", lambda *_a: pytest.fail("no agent may start"))
+    argv = ["--config-home", str(spring.home), "--skill", "secure-code-audit", "--role", "audit"]
+    capsys.readouterr()
+    rc = session.run(
+        [*argv, "--repo", REPO_URL, "--purl", BEANS, "--sha", spring.sha, "--", *smuggled]
+    )
+    assert rc != 0
+    assert _last(capsys.readouterr().out)["reason"] == "bad_request"
