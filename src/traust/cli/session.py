@@ -534,14 +534,15 @@ def run(argv: list[str] | None = None) -> int:
         # generation; it cannot read a newer claim to label an older session's output.
         extra = [*extra, "--lease-generation", str(args.lease_generation)]
     usage: tuple[ModelUsage, ...] = ()
-    if args.purl and any(
+    if (args.purl or order_id is not None) and any(
         name.startswith("--")
         and len(name) > 2
         and any(flag.startswith(name) for flag in TARGET_FLAGS)
         for name in (arg.partition("=")[0] for arg in extra)
     ):
-        # The verified target flags come from this runner; a second target after `--`
-        # (including an abbreviation or --flag=value) would hand the agent a conflicting one.
+        # Target flags come from this runner (an order's from its manifest); one after `--`
+        # (including an abbreviation or --flag=value) would hand the agent a conflicting
+        # target, or a component target a whole-repository order doesn't carry.
         print(
             f"run {args.run_id}: {OrderReason.BAD_REQUEST}: "
             "target flags must not follow the skill arguments",

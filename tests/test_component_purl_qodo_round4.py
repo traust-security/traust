@@ -530,3 +530,44 @@ def test_a_target_after_the_skill_separator_is_refused(
     )
     assert rc != 0
     assert _last(capsys.readouterr().out)["reason"] == "bad_request"
+
+
+def test_a_whole_repository_order_refuses_a_target_after_the_separator(
+    spring: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real_load = session.load
+
+    def whole_load(home):
+        core = real_load(home)
+        return SimpleNamespace(
+            config=core.config, services=lambda: SimpleNamespace(ops=_Order(None).ops())
+        )
+
+    monkeypatch.setattr(session, "load", whole_load)
+    monkeypatch.setattr(session, "_check_session_claim", lambda _order, _args: None)
+    monkeypatch.setattr(session, "order_assessments", lambda _oid, _home: [])
+    monkeypatch.setattr(session, "session", lambda *_a: pytest.fail("no agent may start"))
+    capsys.readouterr()
+    rc = session.run(
+        [
+            "--config-home",
+            str(spring.home),
+            "--skill",
+            "secure-code-audit",
+            "--role",
+            "audit",
+            "--repo",
+            REPO_URL,
+            "--run-id",
+            str(uuid4()),
+            "--lease-generation",
+            "3",
+            "--",
+            "--purl",
+            BEANS,
+            "--sha",
+            spring.sha,
+        ]
+    )
+    assert rc != 0
+    assert _last(capsys.readouterr().out)["reason"] == "bad_request"
