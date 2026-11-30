@@ -50,31 +50,24 @@ class HarnessPayloadMissing(ConfigError):
     would come back empty and fail far from the cause."""
 
 
-def _holds_a_skill(root: Path) -> bool:
-    # The two depths skill_dirs() walks: harnessing/<skill>/ and harnessing/<stage>/<skill>/.
-    return any(root.glob(f"*/{SKILL_MD}")) or any(root.glob(f"*/*/{SKILL_MD}"))
-
-
-def require_harness_payload() -> Path:
+def require_harness_payload(*assets: Path, skills: tuple[str, ...] = ()) -> Path:
     """``HARNESSING_DIR``, or :class:`HarnessPayloadMissing` naming what is missing.
 
     The payload is what the runtime image copies under ``HARNESS_ROOT``: ``harnessing/`` with
-    its skills and ``packs/`` with the security pack. An empty or partial tree is refused too,
-    so no gate can pass over zero skills."""
-    missing = [
-        what
-        for what, present in (
-            (
-                f"{HARNESSING_DIR} with at least one skill",
-                HARNESSING_DIR.is_dir() and _holds_a_skill(HARNESSING_DIR),
-            ),
-            (str(SECURITY_PACK_DIR), SECURITY_PACK_DIR.is_dir()),
-        )
-        if not present
-    ]
+    its skills and ``packs/`` with the security pack. A tree with no skill (by the same rule
+    :func:`skill_dirs` enumerates with) is refused, so no gate passes over zero skills; a caller
+    that reads particular payload files or skills at startup names them in ``assets`` and
+    ``skills``, so a partial tree fails here rather than at the first read."""
+    found = _enumerate_skills(HARNESSING_DIR)
+    names = {d.name for d in found}
+    missing = [f"{HARNESSING_DIR} with at least one skill"] if not found else []
+    if not SECURITY_PACK_DIR.is_dir():
+        missing.append(str(SECURITY_PACK_DIR))
+    missing += [f"the {name} skill" for name in skills if found and name not in names]
+    missing += [str(a) for a in assets if not a.exists()]
     if missing:
         raise HarnessPayloadMissing(
-            f"no harness payload at {HARNESS_ROOT}: missing {' and '.join(missing)}. "
+            f"no harness payload at {HARNESS_ROOT}: missing {', '.join(missing)}. "
             "Installed as a wheel, traust needs HARNESS_ROOT set to the directory that holds "
             "harnessing/ and packs/ (the runtime image sets HARNESS_ROOT=/harness); "
             "or run traust from its checkout (uv sync)."
@@ -114,6 +107,11 @@ def skill_dirs(repo: Path | None = None) -> list[Path]:
         root = repo / "harnessing"
         if repo.resolve() == HARNESS_ROOT.resolve():
             require_harness_payload()
+    return _enumerate_skills(root)
+
+
+def _enumerate_skills(root: Path) -> list[Path]:
+    """The skills under ``root`` at the two depths a skill may sit, by name; no payload guard."""
     if not root.is_dir():
         return []
     found: list[Path] = []

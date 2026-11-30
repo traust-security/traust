@@ -107,3 +107,30 @@ def test_a_complete_payload_enumerates_its_skills(
     monkeypatch.setattr(paths, "HARNESSING_DIR", root / "harnessing")
     monkeypatch.setattr(paths, "SECURITY_PACK_DIR", root / "packs" / "security")
     assert [d.name for d in paths.skill_dirs()] == ["demo"]
+
+
+def test_a_skill_md_that_is_not_a_file_does_not_count_as_a_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "harness"
+    (root / "harnessing" / "demo" / paths.SKILL_MD).mkdir(parents=True)  # a directory
+    (root / "packs" / "security").mkdir(parents=True)
+    monkeypatch.setattr(paths, "HARNESS_ROOT", root)
+    monkeypatch.setattr(paths, "HARNESSING_DIR", root / "harnessing")
+    monkeypatch.setattr(paths, "SECURITY_PACK_DIR", root / "packs" / "security")
+    with pytest.raises(paths.HarnessPayloadMissing, match="at least one skill"):
+        paths.skill_dirs()
+
+
+def test_load_names_the_startup_assets_a_partial_payload_lacks(tmp_path: Path) -> None:
+    root, home = tmp_path / "harness", tmp_path / "home"
+    (root / "harnessing" / "demo").mkdir(parents=True)
+    (root / "harnessing" / "demo" / paths.SKILL_MD).write_text("---\nname: demo\n---\n")
+    (root / "packs" / "security").mkdir(parents=True)
+    home.mkdir()
+    run = _run("from traust.context import load; load()", root, home)
+    assert run.returncode == 2, run.stderr
+    assert "Traceback" not in run.stderr
+    assert "harness payload not resolvable" in run.stderr
+    assert "attack-mapping.json" in run.stderr
+    assert "the pqc-readiness skill" in run.stderr

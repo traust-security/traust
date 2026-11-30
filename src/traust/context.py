@@ -41,6 +41,10 @@ MODEL_REGISTRY = "model-registry.yaml"
 _ATTACK = HARNESSING_DIR / "attack-coverage" / "tables"
 ATTACK_TABLES = (_ATTACK / "attack-techniques.json", _ATTACK / "attack-mapping.json")
 ATLAS_TABLE = _ATTACK / "atlas-techniques.json"  # the pinned MITRE ATLAS release
+#: What load() reads from the harness payload at startup: checked first, so a partial payload
+#: fails with one message naming every missing piece instead of at the first read.
+STARTUP_ASSETS = (*ATTACK_TABLES, ATLAS_TABLE, SLA_POLICY, OPENGREP_RULES_DIR, GITLEAKS_CONFIG)
+STARTUP_SKILLS = ("pqc-readiness",)
 
 # ---------------------------------------------------------------------------
 # Sanctioned environment overrides — read ONLY in this module, never in consumers.
@@ -138,7 +142,10 @@ def load(
     (``traust compliance docs``). PQC prescans use the skill's pinned scanner and rules; loading
     the app neither runs the scanner nor grants permission to execute it.
     """
-    _guarded("harness payload", require_harness_payload)
+    _guarded(
+        "harness payload",
+        lambda: require_harness_payload(*STARTUP_ASSETS, skills=STARTUP_SKILLS),
+    )
     home = resolve_config_home(config_home)
     core = _guarded(CONFIG_FILE, lambda: Context(_with_bundled_rules(Config.from_home(home))))
     if (
