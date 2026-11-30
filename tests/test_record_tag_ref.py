@@ -279,3 +279,35 @@ def test_a_threat_model_target_names_the_recorded_repository(
     capsys.readouterr()
     rc = _record(pinned, tmp_path, _model(target), kind="threat_model")
     assert (rc == 0) is rc_ok, capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("target", "rc_ok"),
+    [
+        ("{url} @ {short}", True),
+        ("spring-framework/ @ {short}", True),
+        ("{url} @ deadbee", False),
+        ("spring-framework/ @ deadbee", False),
+        ("https://github.com/example-spring/other @ {short}", False),
+    ],
+    ids=["url-at-commit", "path-at-commit", "url-other-commit", "path-other-commit", "other-repo"],
+)
+def test_a_commit_qualified_threat_model_target_names_the_recorded_commit(
+    pinned, tmp_path, capsys, target, rc_ok
+):
+    stated = target.format(url=REPO_URL, short=pinned["sha"][:7])
+    capsys.readouterr()
+    rc = _record(pinned, tmp_path, _model(stated), kind="threat_model")
+    err = capsys.readouterr().err
+    assert (rc == 0) is rc_ok, err
+    assert "deadbee" not in err and "other" not in err.split("--repo-url")[0]
+
+
+def test_an_https_repository_this_deployment_cannot_parse_is_refused(pinned, tmp_path, capsys):
+    report = _report(pinned["sha"], ref=TAG, ref_kind="tag")
+    report["metadata"]["repository"] = "https://forge.example.invalid/marker-xyzzy/widget"
+    capsys.readouterr()
+    assert _record(pinned, tmp_path, report) != 0
+    err = capsys.readouterr().err
+    assert "is not a repository URL this deployment records" in err
+    assert "xyzzy" not in err

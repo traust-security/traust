@@ -73,42 +73,60 @@ def ran_at(kind: AssessmentKind, doc: ArtifactDocument) -> datetime:
     return datetime.combine(date.fromisoformat(doc.metadata.date), time(), UTC)  # schema: a date
 
 
-def _stated_repository(kind: AssessmentKind, doc: Any) -> str:
-    if kind is AssessmentKind.THREAT_MODEL_CANONICAL:  # "path or repo URL at a commit"
-        return (getattr(getattr(doc, "provenance", None), "target", None) or "").strip()
+# The threat-model skill writes provenance.target as "<target> @ <commit>" (bootstrap.md).
+_AT_COMMIT = re.compile(r"^(?P<base>.+?)\s*@\s*(?P<commit>[0-9a-fA-F]{7,64})$")
+
+
+def _stated_identity(kind: AssessmentKind, doc: Any) -> tuple[str, str]:
+    """(repository, commit) the document states it audited; "" for what it doesn't state."""
+    if kind is AssessmentKind.THREAT_MODEL_CANONICAL:
+        target = (getattr(getattr(doc, "provenance", None), "target", None) or "").strip()
+        if qualified := _AT_COMMIT.match(target):
+            return qualified["base"].strip(), qualified["commit"].lower()
+        return target, ""
     if kind is AssessmentKind.SECURE_CODE_CANONICAL:
-        return (getattr(getattr(doc, "metadata", None), "repository", None) or "").strip()
-    return ""  # another kind's free text (an image, a dist-git name) is no repository URL
+        metadata = getattr(doc, "metadata", None)
+        return (
+            (getattr(metadata, "repository", None) or "").strip(),
+            (getattr(metadata, "commit", None) or "").strip().lower(),
+        )
+    return "", ""  # other kinds' fields are an image, a digest or free text, not a commit
 
 
 def check_stated_identity(
     kind: AssessmentKind, doc: Any, url: HttpsRepoUrl, sha: GitSha, hosts: Any
 ) -> None:
     """The commit and repository the document says it audited must be the ones it is recorded
-    against. A secure-code report's `metadata.commit` is the audited git commit (the skill's
-    contract): when it is hex (a full or 7+ short SHA) it must be a prefix of `--sha`; legacy
-    prose there states nothing comparable. Its `metadata.repository`, or a threat model's
-    `provenance.target`, must be `--repo-url` when it parses as a repository URL. Container
-    reports' `metadata.commit` is an image digest, so other kinds compare no commit. Errors
-    never echo the stated value: it is untrusted and may carry a credential."""
-    if kind is AssessmentKind.SECURE_CODE_CANONICAL:
-        metadata = getattr(doc, "metadata", None)
-        commit = (getattr(metadata, "commit", None) or "").strip().lower()
-        if re.fullmatch(r"[0-9a-f]{7,64}", commit) and not str(sha).lower().startswith(commit):
-            raise ValidationError(f"report metadata.commit does not name --sha {sha!s}")
-    stated = _stated_repository(kind, doc)
+    against. A secure-code report states them in `metadata.commit` / `metadata.repository`; a
+    threat model in `provenance.target` ("<target> @ <commit>"). A stated hex commit (full or
+    a 7+ short SHA) must be a prefix of `--sha`; non-hex text (legacy prose) states none. A
+    stated https repository must parse as `--repo-url`: one that names another repository, or
+    that this deployment cannot parse (another host), is refused. A path states no repository.
+    Container reports' `metadata.commit` is an image digest, so other kinds compare nothing.
+    Errors never echo the stated value: it is untrusted and may carry a credential."""
+    stated, commit = _stated_identity(kind, doc)
+    field = (
+        "provenance.target"
+        if kind is AssessmentKind.THREAT_MODEL_CANONICAL
+        else "metadata.repository"
+    )
+    if re.fullmatch(r"[0-9a-f]{7,64}", commit) and not str(sha).lower().startswith(commit):
+        where = (
+            "provenance.target"
+            if kind is AssessmentKind.THREAT_MODEL_CANONICAL
+            else ("metadata.commit")
+        )
+        raise ValidationError(f"report {where} does not name --sha {sha!s}")
     if not stated.lower().startswith("https://"):
         return
     try:
         parsed = HttpsRepoUrl.parse(stated, hosts)
-    except (ValidationError, ValueError):
-        return  # not a bare repository URL (e.g. "<url>@<sha>"): nothing to compare
+    except (ValidationError, ValueError) as error:
+        raise ValidationError(
+            f"report {field} is not a repository URL this deployment records; "
+            f"it must name --repo-url {url!s}"
+        ) from error
     if str(parsed) != str(url):
-        field = (
-            "provenance.target"
-            if kind is AssessmentKind.THREAT_MODEL_CANONICAL
-            else ("metadata.repository")
-        )
         raise ValidationError(f"report {field} does not name --repo-url {url!s}")
 
 
