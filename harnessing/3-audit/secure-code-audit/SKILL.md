@@ -1636,7 +1636,7 @@ Include the Kubernetes frameworks only when the repo ships manifests, charts, or
 - **Default checkout** (bare repo URL, no branch/tag requested): `ref` = the default branch's name as checked out (`git rev-parse --abbrev-ref HEAD`, e.g. `main`), `ref_kind` = `"default"`.
 - **Bare commit SHA input** (`commit:<sha>`, detached — no branch/tag name known): omit both fields; `metadata.commit` already pins the state. Do not guess a branch name.
 
-These fields (passed to `reporting record` as `--branch <metadata.ref>`) are how traust-core distinguishes branch re-audits from HEAD audits for new reports; the legacy `__release-X.Y` report-slug suffix remains a fallback for old reports only — keep naming reports per the Deduplication section, but never rely on the slug alone to carry the ref.
+These fields (passed to `reporting record` as `--branch <metadata.ref>` for a branch or default ref; a tag is read from the report itself, so pass no `--branch` for it) are how traust-core distinguishes branch re-audits from HEAD audits for new reports; the legacy `__release-X.Y` report-slug suffix remains a fallback for old reports only — keep naming reports per the Deduplication section, but never rely on the slug alone to carry the ref.
 
 **`asvs_references`** — populate on findings in application-security categories (`injection`, `authentication`, `authorization`, `input-validation`, `cross-site-scripting`, `ssrf`, `cryptography`); ASVS is the primary framework and unreferenced findings weaken traceability.
 

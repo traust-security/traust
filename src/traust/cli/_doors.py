@@ -163,11 +163,23 @@ def scoped_recording_order(
 
 
 def register_commit(
-    services: Any, repository_id: uuid.UUID, sha: str, branch: str | None
+    services: Any,
+    repository_id: uuid.UUID,
+    sha: str,
+    branch: str | None,
+    tag: str | None = None,
 ) -> RepositoryRef:
-    """The scanned commit's ref: on its branch when the caller names one, else bare. Core
+    """The scanned commit's ref: on its branch or tag when one is named, else bare. Core
     decides the default line from the forge-observed default branch name."""
-    name, kind = (RefName(branch), RefKind.BRANCH) if branch else (None, None)
+    if branch and tag:
+        raise ValidationError(f"the commit is named both branch {branch!r} and tag {tag!r}")
+    name, kind = (
+        (RefName(branch), RefKind.BRANCH)
+        if branch
+        else (RefName(tag), RefKind.TAG)
+        if tag
+        else (None, None)
+    )
     return services.portfolio.register_ref(repository_id, GitSha.parse(sha), name, kind)
 
 

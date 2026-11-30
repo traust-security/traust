@@ -6,10 +6,12 @@ assessment; the same document of the same kind on the same commit at the same ti
 
 from __future__ import annotations
 
+import argparse
 import uuid
 from datetime import UTC, date, datetime, time
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 from traust_core.v1.errors import ValidationError
 from traust_core.v1.models.artifacts import (
@@ -70,6 +72,34 @@ def ran_at(kind: AssessmentKind, doc: ArtifactDocument) -> datetime:
     return datetime.combine(date.fromisoformat(doc.metadata.date), time(), UTC)  # schema: a date
 
 
+def stated_tag(doc: Any, args: argparse.Namespace) -> str | None:
+    """The tag the document says it audited, so the record lands on the ref `assessments
+    prepare` registered: a component target's `release_ref`, else `metadata.ref` when
+    `metadata.ref_kind` is `tag`. A stated tag is never dropped to a bare commit; a conflict
+    with it is refused."""
+    metadata = getattr(doc, "metadata", None)
+    target = getattr(metadata, "target", None)
+    ref_kind = getattr(metadata, "ref_kind", None)
+    named = getattr(metadata, "ref", None) if str(ref_kind or "") == "tag" else None
+    if target is not None:
+        release = getattr(target, "release_ref", None)
+        if release is None:
+            if named is not None:
+                raise ValidationError(
+                    f"metadata.ref names tag {named!r} but metadata.target has no release_ref: "
+                    "prepare the component with --release-ref so both name the same ref"
+                )
+            return None
+        if named is not None and named != release:
+            raise ValidationError(
+                f"metadata.ref names tag {named!r} but metadata.target.release_ref is {release!r}"
+            )
+        named = release
+    if named is not None and args.branch:
+        raise ValidationError(f"--branch {args.branch!r} conflicts with the audited tag {named!r}")
+    return named
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = parser("reporting", "record", "Record an audit document as an assessment of a commit.")
     ap.add_argument("document", type=Path, help="the audit's JSON document")
@@ -123,12 +153,13 @@ def main(argv: list[str] | None = None) -> int:
                     f"report metadata.target.repository ({actual_repo!r}) does not match "
                     f"--repo-url {url!s}"
                 )
+        tag = stated_tag(doc, args)  # refused before anything is written
         worker = WorkerId(load_recorder(core).ref) if order_id is not None else None
         services = core.services()
         with recording_repository(
             services, url, args.public, order_id, worker, args.lease_generation
         ) as repo_id:
-            ref = register_commit(services, repo_id, str(sha), args.branch)
+            ref = register_commit(services, repo_id, str(sha), args.branch, tag)
             assessment = services.assessment.record(
                 doc,
                 ref.id,
