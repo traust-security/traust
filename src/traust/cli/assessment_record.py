@@ -72,11 +72,37 @@ def ran_at(kind: AssessmentKind, doc: ArtifactDocument) -> datetime:
     return datetime.combine(date.fromisoformat(doc.metadata.date), time(), UTC)  # schema: a date
 
 
+def check_stated_identity(doc: Any, url: HttpsRepoUrl, sha: GitSha, hosts: Any) -> None:
+    """The commit and repository the document says it audited must be the ones it is recorded
+    against: a stated `metadata.commit` (full, or a short SHA of at least 7 hex) is a prefix of
+    `--sha`, and a stated `metadata.repository` that is a repository URL is `--repo-url`. A
+    repository string that is no https URL (another kind's free text) states nothing to compare."""
+    metadata = getattr(doc, "metadata", None)
+    commit = (getattr(metadata, "commit", None) or "").strip().lower()
+    if commit and not (
+        len(commit) >= 7
+        and all(c in "0123456789abcdef" for c in commit)
+        and str(sha).lower().startswith(commit)
+    ):
+        raise ValidationError(f"report metadata.commit ({commit!r}) is not --sha {sha!s}")
+    stated = (getattr(metadata, "repository", None) or "").strip()
+    if stated.lower().startswith("https://"):
+        try:
+            parsed = HttpsRepoUrl.parse(stated, hosts)
+        except (ValidationError, ValueError) as error:
+            raise ValidationError(f"report metadata.repository ({stated!r}): {error}") from error
+        if str(parsed) != str(url):
+            raise ValidationError(
+                f"report metadata.repository ({stated!r}) is not --repo-url {url!s}"
+            )
+
+
 def stated_tag(doc: Any, args: argparse.Namespace) -> str | None:
     """The tag the document says it audited, so the record lands on the ref `assessments
-    prepare` registered: a component target's `release_ref`, else `metadata.ref` when
+    prepare` registered: a component target's `release_ref` (it takes precedence over branch
+    or default-checkout provenance in `metadata.ref_kind`), else `metadata.ref` when
     `metadata.ref_kind` is `tag`. A stated tag is never dropped to a bare commit; a conflict
-    with it is refused."""
+    with it (`--branch`, or a second tag) is refused."""
     metadata = getattr(doc, "metadata", None)
     target = getattr(metadata, "target", None)
     ref_kind = getattr(metadata, "ref_kind", None)
@@ -153,7 +179,8 @@ def main(argv: list[str] | None = None) -> int:
                     f"report metadata.target.repository ({actual_repo!r}) does not match "
                     f"--repo-url {url!s}"
                 )
-        tag = stated_tag(doc, args)  # refused before anything is written
+        check_stated_identity(doc, url, sha, core.config.forge_hosts)
+        tag = stated_tag(doc, args)  # both refused before anything is written
         worker = WorkerId(load_recorder(core).ref) if order_id is not None else None
         services = core.services()
         with recording_repository(

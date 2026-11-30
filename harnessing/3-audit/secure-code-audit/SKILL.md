@@ -1636,7 +1636,7 @@ Include the Kubernetes frameworks only when the repo ships manifests, charts, or
 - **Default checkout** (bare repo URL, no branch/tag requested): `ref` = the default branch's name as checked out (`git rev-parse --abbrev-ref HEAD`, e.g. `main`), `ref_kind` = `"default"`.
 - **Bare commit SHA input** (`commit:<sha>`, detached — no branch/tag name known): omit both fields; `metadata.commit` already pins the state. Do not guess a branch name.
 
-These fields (passed to `reporting record` as `--branch <metadata.ref>` for a branch or default ref; a tag is read from the report itself, so pass no `--branch` for it) are how traust-core distinguishes branch re-audits from HEAD audits for new reports; the legacy `__release-X.Y` report-slug suffix remains a fallback for old reports only — keep naming reports per the Deduplication section, but never rely on the slug alone to carry the ref.
+These fields (passed to `reporting record` as `--branch <metadata.ref>` for a branch or default ref; a tag is read from the report itself, so pass no `--branch` for it, and a component target's `metadata.target.release_ref` takes precedence over branch or default provenance, so pass no `--branch` on such a report) are how traust-core distinguishes branch re-audits from HEAD audits for new reports; the legacy `__release-X.Y` report-slug suffix remains a fallback for old reports only — keep naming reports per the Deduplication section, but never rely on the slug alone to carry the ref.
 
 **`asvs_references`** — populate on findings in application-security categories (`injection`, `authentication`, `authorization`, `input-validation`, `cross-site-scripting`, `ssrf`, `cryptography`); ASVS is the primary framework and unreferenced findings weaken traceability.
 
@@ -1734,7 +1734,7 @@ This Markdown file is for human consumption only — the JSON file remains the a
 ```bash
 python3 -m traust.cli reporting record [--lease-generation N] <path-to-report.json> --kind secure_code \
     --repo-url <https URL of the repository> --sha <metadata.commit, full SHA> \
-    [--branch <metadata.ref, when ref_kind is branch or default>] \
+    [--branch <metadata.ref, when ref_kind is branch or default and metadata.target has no release_ref>] \
     [--purl <metadata.target.purl, on component PURL audits>]
 ```
 It records a secure-code assessment of that commit with the report as its

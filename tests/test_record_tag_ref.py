@@ -178,3 +178,49 @@ def test_a_stated_tag_without_a_target_release_ref_is_refused(pinned, tmp_path, 
     report = _report(pinned["sha"], ref=TAG, ref_kind="tag", target=target)
     assert _record(pinned, tmp_path, report, "--purl", PURL) != 0
     assert "has no release_ref" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("ref_kind", ["default", "branch"])
+def test_a_release_tagged_target_takes_precedence_over_branch_provenance(
+    pinned, tmp_path, capsys, ref_kind
+):
+    # the skill passes no --branch when metadata.target carries a release_ref
+    target = _prepare(pinned, tmp_path)["component_target"]
+    [prepared_ref] = _refs(pinned)
+    capsys.readouterr()
+    report = _report(pinned["sha"], ref="main", ref_kind=ref_kind, target=target)
+    assert _record(pinned, tmp_path, report, "--purl", PURL) == 0
+    assert json.loads(capsys.readouterr().out)["repository_ref_id"] == str(prepared_ref.id)
+    assert [r.id for r in _refs(pinned)] == [prepared_ref.id]
+
+
+@pytest.mark.parametrize(
+    ("component", "stated", "message"),
+    [
+        (False, {"commit": "b" * 40}, "metadata.commit"),
+        (False, {"repository": "https://github.com/example-spring/other"}, "metadata.repository"),
+        (True, {"commit": "b" * 40}, "metadata.commit"),
+        (True, {"repository": "https://github.com/example-spring/other"}, "metadata.repository"),
+    ],
+    ids=["tag-commit", "tag-repository", "component-commit", "component-repository"],
+)
+def test_a_report_naming_another_commit_or_repository_is_refused(
+    pinned, tmp_path, capsys, component, stated, message
+):
+    target = _prepare(pinned, tmp_path)["component_target"] if component else None
+    before = [r.id for r in _refs(pinned)]
+    capsys.readouterr()
+    report = _report(pinned["sha"], ref=TAG, ref_kind="tag")
+    if target is not None:
+        report["metadata"]["target"] = target
+    report["metadata"].update(stated)
+    extra = ("--purl", PURL) if component else ()
+    assert _record(pinned, tmp_path, report, *extra) != 0
+    assert message in capsys.readouterr().err
+    assert [r.id for r in _refs(pinned)] == before
+
+
+def test_a_short_stated_commit_of_the_recorded_sha_is_accepted(pinned, tmp_path):
+    report = _report(pinned["sha"], ref=TAG, ref_kind="tag")
+    report["metadata"]["commit"] = pinned["sha"][:7]
+    assert _record(pinned, tmp_path, report) == 0
