@@ -7,6 +7,7 @@ assessment; the same document of the same kind on the same commit at the same ti
 from __future__ import annotations
 
 import argparse
+import re
 import uuid
 from datetime import UTC, date, datetime, time
 from importlib.metadata import version
@@ -72,29 +73,43 @@ def ran_at(kind: AssessmentKind, doc: ArtifactDocument) -> datetime:
     return datetime.combine(date.fromisoformat(doc.metadata.date), time(), UTC)  # schema: a date
 
 
-def check_stated_identity(doc: Any, url: HttpsRepoUrl, sha: GitSha, hosts: Any) -> None:
+def _stated_repository(kind: AssessmentKind, doc: Any) -> str:
+    if kind is AssessmentKind.THREAT_MODEL_CANONICAL:  # "path or repo URL at a commit"
+        return (getattr(getattr(doc, "provenance", None), "target", None) or "").strip()
+    if kind is AssessmentKind.SECURE_CODE_CANONICAL:
+        return (getattr(getattr(doc, "metadata", None), "repository", None) or "").strip()
+    return ""  # another kind's free text (an image, a dist-git name) is no repository URL
+
+
+def check_stated_identity(
+    kind: AssessmentKind, doc: Any, url: HttpsRepoUrl, sha: GitSha, hosts: Any
+) -> None:
     """The commit and repository the document says it audited must be the ones it is recorded
-    against: a stated `metadata.commit` (full, or a short SHA of at least 7 hex) is a prefix of
-    `--sha`, and a stated `metadata.repository` that is a repository URL is `--repo-url`. A
-    repository string that is no https URL (another kind's free text) states nothing to compare."""
-    metadata = getattr(doc, "metadata", None)
-    commit = (getattr(metadata, "commit", None) or "").strip().lower()
-    if commit and not (
-        len(commit) >= 7
-        and all(c in "0123456789abcdef" for c in commit)
-        and str(sha).lower().startswith(commit)
-    ):
-        raise ValidationError(f"report metadata.commit ({commit!r}) is not --sha {sha!s}")
-    stated = (getattr(metadata, "repository", None) or "").strip()
-    if stated.lower().startswith("https://"):
-        try:
-            parsed = HttpsRepoUrl.parse(stated, hosts)
-        except (ValidationError, ValueError) as error:
-            raise ValidationError(f"report metadata.repository ({stated!r}): {error}") from error
-        if str(parsed) != str(url):
-            raise ValidationError(
-                f"report metadata.repository ({stated!r}) is not --repo-url {url!s}"
-            )
+    against. A secure-code report's `metadata.commit` is the audited git commit (the skill's
+    contract): when it is hex (a full or 7+ short SHA) it must be a prefix of `--sha`; legacy
+    prose there states nothing comparable. Its `metadata.repository`, or a threat model's
+    `provenance.target`, must be `--repo-url` when it parses as a repository URL. Container
+    reports' `metadata.commit` is an image digest, so other kinds compare no commit. Errors
+    never echo the stated value: it is untrusted and may carry a credential."""
+    if kind is AssessmentKind.SECURE_CODE_CANONICAL:
+        metadata = getattr(doc, "metadata", None)
+        commit = (getattr(metadata, "commit", None) or "").strip().lower()
+        if re.fullmatch(r"[0-9a-f]{7,64}", commit) and not str(sha).lower().startswith(commit):
+            raise ValidationError(f"report metadata.commit does not name --sha {sha!s}")
+    stated = _stated_repository(kind, doc)
+    if not stated.lower().startswith("https://"):
+        return
+    try:
+        parsed = HttpsRepoUrl.parse(stated, hosts)
+    except (ValidationError, ValueError):
+        return  # not a bare repository URL (e.g. "<url>@<sha>"): nothing to compare
+    if str(parsed) != str(url):
+        field = (
+            "provenance.target"
+            if kind is AssessmentKind.THREAT_MODEL_CANONICAL
+            else ("metadata.repository")
+        )
+        raise ValidationError(f"report {field} does not name --repo-url {url!s}")
 
 
 def stated_tag(doc: Any, args: argparse.Namespace) -> str | None:
@@ -179,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"report metadata.target.repository ({actual_repo!r}) does not match "
                     f"--repo-url {url!s}"
                 )
-        check_stated_identity(doc, url, sha, core.config.forge_hosts)
+        check_stated_identity(kind, doc, url, sha, core.config.forge_hosts)
         tag = stated_tag(doc, args)  # both refused before anything is written
         worker = WorkerId(load_recorder(core).ref) if order_id is not None else None
         services = core.services()

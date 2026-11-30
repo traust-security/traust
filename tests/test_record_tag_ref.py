@@ -87,7 +87,9 @@ def _report(sha: str, **metadata: Any) -> dict[str, Any]:
     return report
 
 
-def _record(pinned: dict[str, Any], tmp_path: Path, report: dict, *extra: str) -> int:
+def _record(
+    pinned: dict[str, Any], tmp_path: Path, report: dict, *extra: str, kind: str = "secure_code"
+) -> int:
     path = tmp_path / f"report-{len(list(tmp_path.glob('report-*.json')))}.json"
     path.write_text(json.dumps(report), encoding="utf-8")
     return assessment_record.main(
@@ -96,7 +98,7 @@ def _record(pinned: dict[str, Any], tmp_path: Path, report: dict, *extra: str) -
             str(pinned["home"]),
             str(path),
             "--kind",
-            "secure_code",
+            kind,
             "--repo-url",
             REPO_URL,
             "--sha",
@@ -224,3 +226,56 @@ def test_a_short_stated_commit_of_the_recorded_sha_is_accepted(pinned, tmp_path)
     report = _report(pinned["sha"], ref=TAG, ref_kind="tag")
     report["metadata"]["commit"] = pinned["sha"][:7]
     assert _record(pinned, tmp_path, report) == 0
+
+
+def test_a_refusal_never_echoes_the_stated_value(pinned, tmp_path, capsys):
+    for stated in (
+        {"repository": "https://github.com/example-spring/marker-xyzzy"},
+        {"commit": "deadbeefcafe0123"},
+    ):
+        report = _report(pinned["sha"], ref=TAG, ref_kind="tag")
+        report["metadata"].update(stated)
+        capsys.readouterr()
+        assert _record(pinned, tmp_path, report) != 0
+        err = capsys.readouterr().err
+        assert "does not name" in err
+        assert "xyzzy" not in err and "deadbeef" not in err
+
+
+def test_a_container_reports_image_digest_is_not_compared_with_the_source_sha(pinned, tmp_path):
+    report = _report(pinned["sha"])
+    report["metadata"]["commit"] = "sha256:" + "c" * 64
+    assert _record(pinned, tmp_path, report, kind="container") == 0
+    report["metadata"]["commit"] = "c" * 64
+    assert _record(pinned, tmp_path, report, kind="container") == 0
+
+
+def test_a_legacy_prose_commit_states_nothing_to_compare(pinned, tmp_path):
+    report = _report(pinned["sha"])
+    report["metadata"]["commit"] = f"audited at {pinned['sha']} on the default branch"
+    assert _record(pinned, tmp_path, report) == 0
+
+
+def _model(target: str) -> dict[str, Any]:
+    return {
+        "system": "spring-framework",
+        "provenance": {"mode": "bootstrap", "date": "2026-10-01", "target": target},
+        "threats": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("target", "rc_ok"),
+    [
+        (REPO_URL, True),
+        ("https://github.com/example-spring/other", False),
+        ("spring-framework/", True),  # a path states no repository URL
+    ],
+    ids=["same-repository", "other-repository", "a-path"],
+)
+def test_a_threat_model_target_names_the_recorded_repository(
+    pinned, tmp_path, capsys, target, rc_ok
+):
+    capsys.readouterr()
+    rc = _record(pinned, tmp_path, _model(target), kind="threat_model")
+    assert (rc == 0) is rc_ok, capsys.readouterr().err
