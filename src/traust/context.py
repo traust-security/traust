@@ -41,9 +41,10 @@ MODEL_REGISTRY = "model-registry.yaml"
 _ATTACK = HARNESSING_DIR / "attack-coverage" / "tables"
 ATTACK_TABLES = (_ATTACK / "attack-techniques.json", _ATTACK / "attack-mapping.json")
 ATLAS_TABLE = _ATTACK / "atlas-techniques.json"  # the pinned MITRE ATLAS release
-#: What load() reads from the harness payload at startup: checked first, so a partial payload
-#: fails with one message naming every missing piece instead of at the first read.
-STARTUP_ASSETS = (*ATTACK_TABLES, ATLAS_TABLE, SLA_POLICY, OPENGREP_RULES_DIR, GITLEAKS_CONFIG)
+#: What load() always reads from the harness payload at startup: checked first, so a partial
+#: payload fails with one message naming every missing piece instead of at the first read. The
+#: bundled opengrep rules and gitleaks config are checked only when the deployment uses them.
+STARTUP_FILES = (*ATTACK_TABLES, ATLAS_TABLE, SLA_POLICY)
 STARTUP_SKILLS = ("pqc-readiness",)
 
 # ---------------------------------------------------------------------------
@@ -144,7 +145,7 @@ def load(
     """
     _guarded(
         "harness payload",
-        lambda: require_harness_payload(*STARTUP_ASSETS, skills=STARTUP_SKILLS),
+        lambda: require_harness_payload(files=STARTUP_FILES, skills=STARTUP_SKILLS),
     )
     home = resolve_config_home(config_home)
     core = _guarded(CONFIG_FILE, lambda: Context(_with_bundled_rules(Config.from_home(home))))
@@ -175,6 +176,15 @@ def load(
         adapter_version="1.4.0",
         scan_commit="be5c760adb7d1d4d99e39d35d87d2956079db76e",
     )
+    bundled = {
+        "files": (GITLEAKS_CONFIG,)
+        if core.config.locations.gitleaks_config == str(GITLEAKS_CONFIG)
+        else (),
+        "dirs": (OPENGREP_RULES_DIR,)
+        if rule_pack is None and not core.config.locations.opengrep_rules
+        else (),
+    }
+    _guarded("harness payload", lambda: require_harness_payload(**bundled))
     pack, pack_version = (
         (rule_pack, f"local:{rule_pack}") if rule_pack else _rule_pack(core.config.locations)
     )

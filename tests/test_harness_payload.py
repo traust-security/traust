@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from traust import paths
 
@@ -134,3 +135,50 @@ def test_load_names_the_startup_assets_a_partial_payload_lacks(tmp_path: Path) -
     assert "harness payload not resolvable" in run.stderr
     assert "attack-mapping.json" in run.stderr
     assert "the pqc-readiness skill" in run.stderr
+
+
+def test_a_directory_where_a_startup_file_belongs_is_named(tmp_path: Path) -> None:
+    root, home = tmp_path / "harness", tmp_path / "home"
+    (root / "harnessing" / "demo").mkdir(parents=True)
+    (root / "harnessing" / "demo" / paths.SKILL_MD).write_text("---\nname: demo\n---\n")
+    (root / "harnessing" / "attack-coverage" / "tables" / "attack-mapping.json").mkdir(parents=True)
+    (root / "packs" / "security").mkdir(parents=True)
+    home.mkdir()
+    run = _run("from traust.context import load; load()", root, home)
+    assert run.returncode == 2, run.stderr
+    assert "attack-mapping.json (a file)" in run.stderr
+
+
+def _home_with(tmp_path: Path, **locations: str) -> Path:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "traust.yaml").write_text(
+        yaml.safe_dump({"locations": {"workspace": str(tmp_path / "ws"), **locations}})
+    )
+    return home
+
+
+def test_custom_rule_locations_need_no_bundled_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from traust import context
+
+    custom_rules, custom_gitleaks = context.OPENGREP_RULES_DIR, context.GITLEAKS_CONFIG
+    monkeypatch.setattr(context, "OPENGREP_RULES_DIR", tmp_path / "no-bundled-rules")
+    monkeypatch.setattr(context, "GITLEAKS_CONFIG", tmp_path / "no-bundled-gitleaks.toml")
+    home = _home_with(
+        tmp_path, opengrep_rules=str(custom_rules), gitleaks_config=str(custom_gitleaks)
+    )
+    context.load(home)  # the deployment's own rules: the missing bundled ones are never read
+
+
+def test_bundled_rules_are_required_when_the_deployment_uses_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from traust import context
+
+    monkeypatch.setattr(context, "OPENGREP_RULES_DIR", tmp_path / "no-bundled-rules")
+    with pytest.raises(SystemExit) as exit_:
+        context.load(_home_with(tmp_path))
+    assert exit_.value.code == 2
+    assert "no-bundled-rules (a directory)" in capsys.readouterr().err
