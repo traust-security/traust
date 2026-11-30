@@ -29,6 +29,7 @@ from traust.paths import (
     HARNESSING_DIR,
     OPENGREP_RULES_DIR,
     SECURITY_PACK_DIR,
+    require_harness_payload,
     skill_dir,
 )
 
@@ -137,6 +138,7 @@ def load(
     (``traust compliance docs``). PQC prescans use the skill's pinned scanner and rules; loading
     the app neither runs the scanner nor grants permission to execute it.
     """
+    _guarded("harness payload", require_harness_payload)
     home = resolve_config_home(config_home)
     core = _guarded(CONFIG_FILE, lambda: Context(_with_bundled_rules(Config.from_home(home))))
     if (
