@@ -43,9 +43,21 @@ from traust_core.v1.context import (
     Services,
     Workspace,
 )
-from traust_core.v1.errors import NotFoundError, ServiceError, TraustError, ValidationError
+from traust_core.v1.errors import (
+    NotFoundError,
+    ServiceError,
+    TraustError,
+    UnresolvedTargetError,
+    ValidationError,
+)
 from traust_core.v1.models.assessment import Assessment, AssessmentKind, DiffRefused
 from traust_core.v1.models.base import Dto
+from traust_core.v1.models.component_target import (
+    ComponentTarget,
+    ComponentTargetRequest,
+    DsseEnvelope,
+    canonical_component_purl,
+)
 from traust_core.v1.models.operations import (
     JobResult,
     ModelName,
@@ -65,6 +77,7 @@ from traust.cli._doors import (
     RUN_ORDER_ENV,
     add_lease_generation_arg,
     answer,
+    load_provenance_json,
     parser,
     recording_order_id,
     scoped_recording_order,
@@ -106,6 +119,8 @@ REPORTING_SKILLS = frozenset({"remediate-finding"})
 # These skills may record, but their session need not produce a report to succeed.
 OPTIONAL_RECORDING_SKILLS = frozenset({"threat-model", "recall-benchmark"})
 BOUND_SKILLS = RECORDING_SKILLS.keys() | REPORTING_SKILLS | OPTIONAL_RECORDING_SKILLS
+# The component-target flags this runner passes the agent; none may come from the skill args.
+TARGET_FLAGS = ("--purl", "--target-json", "--commit", "--module-path", "--release-ref", "--sha")
 
 
 class _Tokens(Dto):
@@ -231,23 +246,36 @@ def diff_anchor(url: str, clone: Path) -> str:
 
 
 @contextmanager
-def checkout(url: str, config_home: Path | None, ref: GitSha | None = None) -> Iterator[Workspace]:
-    """Check out a registered repository at the supplied commit or its observed default head.
+def checkout(
+    url: str,
+    config_home: Path | None,
+    ref: GitSha | str | None = None,
+    *,
+    shared: bool = False,
+) -> Iterator[Workspace]:
+    """Check out a pinned commit (`ref`) or a registered repository's observed default head.
 
     The mirror's worktree holds the history a diff scan anchors at; it is released after use.
+    `shared` is a read-only checkout reused across component PURL audits of one commit.
     """
     core = load(config_home)
     services = core.services()
     parsed = HttpsRepoUrl.parse(url, core.config.forge_hosts)
-    repo = services.portfolio.find_repository(parsed)
-    if repo is None or repo.id is None:
-        raise NotFoundError(f"{url}: not in the inventory (`traust portfolio observe` records it)")
+    if isinstance(ref, str):
+        ref = GitSha.parse(ref)
     if ref is None:
+        repo = services.portfolio.find_repository(parsed)
+        if repo is None or repo.id is None:
+            raise NotFoundError(
+                f"{url}: not in the inventory (`traust portfolio observe` records it)"
+            )
         head = services.portfolio.default_ref(repo.id)
         if head is None:
             raise NotFoundError(f"{url}: no observed default head to check out")
         ref = GitSha.parse(head.sha)
-    workspace = services.checkouts.checkout(CheckoutRequest(repo=parsed, ref=ref)).data
+    workspace = services.checkouts.checkout(
+        CheckoutRequest(repo=parsed, ref=ref, shared=shared)
+    ).data
     try:
         yield workspace
     finally:
@@ -281,7 +309,10 @@ def run(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--checkout",
         action="store_true",
-        help="pass a checkout of --repo's observed default head (the order's commit), not its URL",
+        help=(
+            "pass a checkout of --repo at --sha (or its observed default head when --sha is "
+            "omitted), not its URL"
+        ),
     )
     ap.add_argument(
         "--mode", help="the skill's mode token, before the repository (e.g. threat-model review)"
@@ -290,9 +321,28 @@ def run(argv: list[str] | None = None) -> int:
     ap.add_argument("--worker", help="the engine worker holding the order's lease")
     add_lease_generation_arg(ap)
     ap.add_argument("--rule", help="the router rule that routed the order")
+    ap.add_argument("--purl", help="versioned component PURL target for a pinned monorepo audit")
+    ap.add_argument("--sha", help="immutable 40- or 64-char commit SHA pinning the audit target")
+    ap.add_argument("--release-ref", help="optional release tag pinning the component PURL")
+    ap.add_argument(
+        "--module-path",
+        help="optional module path hint ('.' for root) verified against manifests",
+    )
+    ap.add_argument(
+        "--provenance-json",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "path to an authenticated provenance JSON envelope for external_provenance verification"
+        ),
+    )
     argv = sys.argv[1:] if argv is None else argv
     split = argv.index("--") if "--" in argv else len(argv)
     args, extra = ap.parse_args(argv[:split]), argv[split + 1 :]
+    if args.sha and not (args.checkout or args.purl):
+        ap.error("--sha needs --checkout or --purl")
+    if not args.purl and (args.release_ref or args.module_path or args.provenance_json):
+        ap.error("--release-ref, --module-path, and --provenance-json require --purl")
     artifact_mode = (args.skill, args.mode) in SESSIONS
     if artifact_mode or args.skill in BOUND_SKILLS:
         # The child receives binding flags from this runner, not from free-form skill args.
@@ -334,6 +384,7 @@ def run(argv: list[str] | None = None) -> int:
     kind = RECORDING_SKILLS.get(args.skill)
     triage_source: UUID | None = None
     triage_ref: GitSha | None = None
+    ordered_target: ComponentTarget | None = None
     full_sweep_repo: UUID | None = None
     verification_item: UUID | None = None
     try:
@@ -348,6 +399,14 @@ def run(argv: list[str] | None = None) -> int:
                 raise ValidationError("manual recording sessions do not have a worker lease")
         elif args.lease_generation is not None:
             raise ValidationError("--lease-generation is only for ordered recording sessions")
+        # The engine substitutes no target fields into the pack command: a scoped order's
+        # component target comes from the order itself, and a command-line target must agree.
+        if (
+            order_id is not None
+            and args.skill in BOUND_SKILLS
+            and args.skill not in {"triage", "verify-remediation"}
+        ):
+            ordered_target = _ordered_component_target(order_id, args)
         # Scoped recording writers authorize before reading the order's prior output.
         before = (
             set()
@@ -475,12 +534,113 @@ def run(argv: list[str] | None = None) -> int:
         # generation; it cannot read a newer claim to label an older session's output.
         extra = [*extra, "--lease-generation", str(args.lease_generation)]
     usage: tuple[ModelUsage, ...] = ()
+    if (args.purl or order_id is not None) and any(
+        name.startswith("--")
+        and len(name) > 2
+        and any(flag.startswith(name) for flag in TARGET_FLAGS)
+        for name in (arg.partition("=")[0] for arg in extra)
+    ):
+        # Target flags come from this runner (an order's from its manifest); one after `--`
+        # (including an abbreviation or --flag=value) would hand the agent a conflicting
+        # target, or a component target a whole-repository order doesn't carry.
+        print(
+            f"run {args.run_id}: {OrderReason.BAD_REQUEST}: "
+            "target flags must not follow the skill arguments",
+            file=sys.stderr,
+        )
+        return answer(JobResult.failed(OrderReason.BAD_REQUEST))
+    if args.purl and (not args.sha or not args.repo):
+        print(
+            f"run {args.run_id}: {OrderReason.UNRESOLVED_TARGET}: "
+            "--purl requires --repo and --sha pin",
+            file=sys.stderr,
+        )
+        return answer(JobResult.refused(OrderReason.UNRESOLVED_TARGET))
+    provenance_record: DsseEnvelope | None = None
+    if args.provenance_json is not None:
+        try:
+            provenance_record = load_provenance_json(args.provenance_json)
+        except ValidationError as e:
+            print(f"run {args.run_id}: {OrderReason.BAD_REQUEST}: {e}", file=sys.stderr)
+            return answer(JobResult.failed(OrderReason.BAD_REQUEST))
     if triage_ref is not None:
         entered = checkout(args.repo, args.config_home, triage_ref)
+    elif args.purl:
+        entered = checkout(args.repo, args.config_home, args.sha, shared=True)
+    elif args.checkout:
+        entered = checkout(args.repo, args.config_home, args.sha)
     else:
-        entered = checkout(args.repo, args.config_home) if args.checkout else nullcontext(None)
+        entered = nullcontext(None)
+    resolved_target: ComponentTarget | None = None
     try:
         with entered as workspace:
+            target_args: list[str] = []
+            target_json_path: Path | None = None
+            if args.purl:
+                if workspace is None:
+                    print(
+                        f"run {args.run_id}: {OrderReason.UNRESOLVED_TARGET}: "
+                        "component PURL run requires a pinned checkout",
+                        file=sys.stderr,
+                    )
+                    return answer(JobResult.refused(OrderReason.UNRESOLVED_TARGET))
+                core = load(args.config_home)
+                if ordered_target is not None:
+                    # Core verified it when the order was planned; the worker holds no provenance.
+                    resolved_target = ordered_target
+                else:
+                    try:
+                        resolved_target = core.services().component_targets.resolve(
+                            ComponentTargetRequest(
+                                purl=args.purl,
+                                repository=_target_repository(args.repo, core),
+                                commit=args.sha,
+                                release_ref=args.release_ref,
+                                module_path=args.module_path,
+                                provenance_record=provenance_record,
+                            ),
+                            workspace.path,
+                        )
+                    except UnresolvedTargetError as e:
+                        print(
+                            f"run {args.run_id}: {OrderReason.UNRESOLVED_TARGET}: {e}",
+                            file=sys.stderr,
+                        )
+                        return answer(JobResult.refused(OrderReason.UNRESOLVED_TARGET))
+                if order_id is not None and kind is not None:
+                    # The pre-run snapshot takes the same target scope as the post-run lookup, so
+                    # a retry's earlier component assessments are not reported as newly written.
+                    try:
+                        before = _recorded(order_id, kind, args, expected_target=resolved_target)
+                    except (TraustError, OSError) as e:
+                        print(
+                            f"run {args.run_id}: recorded-assessment lookup: {type(e).__name__}",
+                            file=sys.stderr,
+                        )
+                        return answer(JobResult.failed(OrderReason.RUNNER_CRASHED))
+                fd, tmp_name = tempfile.mkstemp(prefix="traust-target-", suffix=".json")
+                target_json_path = Path(tmp_name)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        handle.write(
+                            resolved_target.model_dump_json(indent=2, exclude_none=True) + "\n"
+                        )
+                    target_json_path.chmod(0o400)  # read-only, and only for this user
+                except BaseException:
+                    target_json_path.unlink(missing_ok=True)
+                    raise
+                target_args = [
+                    "--purl",
+                    resolved_target.purl,
+                    "--commit",
+                    resolved_target.commit,
+                    "--module-path",
+                    resolved_target.module_path,
+                    "--target-json",
+                    str(target_json_path),
+                ]
+                if resolved_target.release_ref:
+                    target_args.extend(["--release-ref", resolved_target.release_ref])
             if triage_source is not None:
                 assert workspace is not None
                 target = [str(triage_source), "--repo", str(workspace.path)]
@@ -490,7 +650,12 @@ def run(argv: list[str] | None = None) -> int:
                     if workspace is not None
                     else ([args.repo] if args.repo else [])
                 )
-            command = [*AGENT, "--model", model, prompt(args.skill, [*mode, *target, *extra])]
+            command = [
+                *AGENT,
+                "--model",
+                model,
+                prompt(args.skill, [*mode, *target, *target_args, *extra]),
+            ]
             try:
                 done, usage = session(command, args.skill, env)
                 if done.returncode == 0 and pr_model:
@@ -509,6 +674,13 @@ def run(argv: list[str] | None = None) -> int:
             except (OSError, TraustError, subprocess.CalledProcessError) as e:
                 print(f"run {args.run_id}: {OrderReason.RUNNER_CRASHED}: {e}", file=sys.stderr)
                 return answer(_spent(JobResult.failed(OrderReason.RUNNER_CRASHED), usage))
+            finally:
+                if target_json_path is not None:
+                    try:
+                        target_json_path.chmod(0o600)
+                        target_json_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
     except (ValidationError, NotFoundError, ServiceError) as e:
         print(f"run {args.run_id}: {OrderReason.NOT_FOUND}: {e}", file=sys.stderr)
         return answer(JobResult.refused(OrderReason.NOT_FOUND))
@@ -588,7 +760,7 @@ def run(argv: list[str] | None = None) -> int:
             return answer(_spent(JobResult.failed(OrderReason.RUNNER_CRASHED), usage))
     if order_id is not None and kind is not None:
         try:
-            recorded = _recorded(order_id, kind, args)
+            recorded = _recorded(order_id, kind, args, expected_target=resolved_target)
         except SystemExit:
             print(f"run {args.run_id}: {OrderReason.BAD_REQUEST}: configuration", file=sys.stderr)
             return answer(_spent(JobResult.failed(OrderReason.BAD_REQUEST), usage))
@@ -696,9 +868,70 @@ def _triage_source(
     return audit.id, GitSha.parse(ref.sha), ()
 
 
-def _recorded(order_id: UUID, kind: AssessmentKind, args: argparse.Namespace) -> set[str]:
-    """The ids of the order's assessments of `kind`."""
-    return {str(a.id) for a in order_assessments(order_id, args.config_home) if a.kind == kind}
+def _target_repository(repo: str, core: Context) -> str:
+    """The repository URL as `assessments prepare` resolves it: normalized when https."""
+    return (
+        str(HttpsRepoUrl.parse(repo, core.config.forge_hosts))
+        if repo.startswith("https://")
+        else repo
+    )
+
+
+def _ordered_component_target(order_id: UUID, args: argparse.Namespace) -> ComponentTarget | None:
+    """The verified component target a scoped order was planned with, filled into `args`;
+    None for a whole-repository order. A command-line target must agree with the order's."""
+    core = load(args.config_home)
+    services = core.services()
+    order = services.ops.get(order_id)
+    if order.target_purl is None:
+        if args.purl:
+            raise ValidationError("a whole-repository order takes no --purl")
+        return None
+    target = services.ops.manifest(order_id).component_target
+    if target is None:
+        raise ValidationError(f"order {order_id} is scoped but holds no verified component target")
+    if args.purl and canonical_component_purl(args.purl) != canonical_component_purl(target.purl):
+        raise ValidationError("--purl differs from the order's component target")
+    if args.sha and args.sha.strip().lower() != target.commit:
+        raise ValidationError("--sha differs from the order's component target")
+    if args.repo and _target_repository(args.repo, core).rstrip("/") != target.repository.rstrip(
+        "/"
+    ):
+        raise ValidationError("--repo differs from the order's component target")
+    args.purl, args.sha = target.purl, target.commit
+    args.repo = args.repo or target.repository
+    args.module_path, args.release_ref = target.module_path, target.release_ref
+    return target
+
+
+def _recorded(
+    order_id: UUID,
+    kind: AssessmentKind,
+    args: argparse.Namespace,
+    *,
+    expected_target: ComponentTarget | None = None,
+) -> set[str]:
+    """The ids of the order's assessments of `kind` matching the session's target scope."""
+    assessments = order_assessments(order_id, args.config_home)
+    if expected_target is None:
+        return {str(a.id) for a in assessments if a.kind == kind and a.target_purl is None}
+    expected_purl = canonical_component_purl(expected_target.purl)
+    expected_commit = expected_target.commit.strip().lower()
+    expected_repo = expected_target.repository.strip().rstrip("/")
+    services = load(args.config_home).services()
+    matched: set[str] = set()
+    for a in assessments:
+        if a.kind != kind or not a.target_purl:
+            continue
+        if canonical_component_purl(a.target_purl) != expected_purl:
+            continue
+        ref, repo = services.portfolio.inventory.resolve(a.repository_ref_id)
+        if (
+            ref.sha.strip().lower() == expected_commit
+            and repo.url.strip().rstrip("/") == expected_repo
+        ):
+            matched.add(str(a.id))
+    return matched
 
 
 def _ordered_work_item(order_id: UUID, args: argparse.Namespace) -> UUID:
