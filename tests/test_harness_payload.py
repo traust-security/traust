@@ -72,3 +72,38 @@ def test_a_gate_without_the_payload_fails_instead_of_passing_over_zero_skills(
     assert run.returncode == 2, run.stdout + run.stderr
     assert "Traceback" not in run.stderr
     assert "HARNESS_ROOT" in run.stderr
+
+
+@pytest.mark.parametrize(
+    "layout", ["empty harnessing", "skills but no packs", "packs but no skills"]
+)
+def test_an_empty_or_partial_payload_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
+    root = tmp_path / "harness"
+    (root / "harnessing").mkdir(parents=True)
+    if layout != "empty harnessing" and layout != "packs but no skills":
+        (root / "harnessing" / "demo").mkdir()
+        (root / "harnessing" / "demo" / paths.SKILL_MD).write_text("---\nname: demo\n---\n")
+    if layout == "packs but no skills":
+        (root / "packs" / "security").mkdir(parents=True)
+    monkeypatch.setattr(paths, "HARNESS_ROOT", root)
+    monkeypatch.setattr(paths, "HARNESSING_DIR", root / "harnessing")
+    monkeypatch.setattr(paths, "SECURITY_PACK_DIR", root / "packs" / "security")
+    with pytest.raises(paths.HarnessPayloadMissing, match="missing"):
+        paths.skill_dirs()
+
+
+def test_a_complete_payload_enumerates_its_skills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "harness"
+    (root / "harnessing" / "4-triage" / "demo").mkdir(parents=True)
+    (root / "harnessing" / "4-triage" / "demo" / paths.SKILL_MD).write_text(
+        "---\nname: demo\n---\n"
+    )
+    (root / "packs" / "security").mkdir(parents=True)
+    monkeypatch.setattr(paths, "HARNESS_ROOT", root)
+    monkeypatch.setattr(paths, "HARNESSING_DIR", root / "harnessing")
+    monkeypatch.setattr(paths, "SECURITY_PACK_DIR", root / "packs" / "security")
+    assert [d.name for d in paths.skill_dirs()] == ["demo"]

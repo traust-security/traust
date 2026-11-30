@@ -50,11 +50,31 @@ class HarnessPayloadMissing(ConfigError):
     would come back empty and fail far from the cause."""
 
 
+def _holds_a_skill(root: Path) -> bool:
+    # The two depths skill_dirs() walks: harnessing/<skill>/ and harnessing/<stage>/<skill>/.
+    return any(root.glob(f"*/{SKILL_MD}")) or any(root.glob(f"*/*/{SKILL_MD}"))
+
+
 def require_harness_payload() -> Path:
-    """``HARNESSING_DIR``, or :class:`HarnessPayloadMissing` naming where it was looked for."""
-    if not HARNESSING_DIR.is_dir():
+    """``HARNESSING_DIR``, or :class:`HarnessPayloadMissing` naming what is missing.
+
+    The payload is what the runtime image copies under ``HARNESS_ROOT``: ``harnessing/`` with
+    its skills and ``packs/`` with the security pack. An empty or partial tree is refused too,
+    so no gate can pass over zero skills."""
+    missing = [
+        what
+        for what, present in (
+            (
+                f"{HARNESSING_DIR} with at least one skill",
+                HARNESSING_DIR.is_dir() and _holds_a_skill(HARNESSING_DIR),
+            ),
+            (str(SECURITY_PACK_DIR), SECURITY_PACK_DIR.is_dir()),
+        )
+        if not present
+    ]
+    if missing:
         raise HarnessPayloadMissing(
-            f"no harness payload at {HARNESS_ROOT}: {HARNESSING_DIR} does not exist. "
+            f"no harness payload at {HARNESS_ROOT}: missing {' and '.join(missing)}. "
             "Installed as a wheel, traust needs HARNESS_ROOT set to the directory that holds "
             "harnessing/ and packs/ (the runtime image sets HARNESS_ROOT=/harness); "
             "or run traust from its checkout (uv sync)."
