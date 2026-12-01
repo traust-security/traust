@@ -283,7 +283,14 @@ are traust-contracts' own: the `finding.dependency` block, the
      package undecided. Pass the OSV pre-scan's `--out`, grype's JSON over
      the commit's (or the image's) SBOM, and govulncheck's candidates,
      whichever ran.
-   - **Copy its output; never re-judge it.**
+   - **Copy its output; never re-judge it.** The one change you make is a
+     vendor elimination (step 3's vendor row), which the adjudicator can't
+     make yet: a finding it files may move to `not_affected` only on a
+     vendor not-affected statement or a fixed NVR in the tool data, cited in
+     the entry's `reference`. Move its `dependency` block without
+     `classification` (the contract refuses a vendor entry that carries
+     `affected`, `likely_affected`, `inconclusive` or `not_observed`); name
+     the impact row in the `rationale` as context. No other finding moves.
      - Each `findings[]` entry is one finding at the published score. Its
        `dependency` block goes on the finding verbatim. File it unverified
        when `unverified` is true, name its `gap` in the description, cite
@@ -308,10 +315,14 @@ are traust-contracts' own: the `finding.dependency` block, the
      that carries CVSS.
    - The adjudication file is a scratch intermediate; never place it in the
      findings tree.
-   - Record `deterministic_steps["impact-analysis"]` as `"ran"`, or
-     `"skipped: <reason>"` with a `coverage_gaps` entry; when skipped,
-     every match is a finding at the published score, unverified, with the
-     gap named.
+   - **Read its `status` and `analyzed`.** `complete` (exit 0): record
+     `deterministic_steps["impact-analysis"]` as `"ran"`. `degraded` (exit
+     3): an advisory's analysis didn't run; record `"degraded: <advisories>"`
+     with a `coverage_gaps` entry naming each `not analysed` advisory and its
+     reason. Their matches are still in `findings`, unverified, never clean.
+     When the step is skipped altogether, record `"skipped: <reason>"` with a
+     coverage gap; every match is then a finding at the published score,
+     unverified, with the gap named.
 3. **File by the evidence.** The adjudicator applies this table; it is
    stated here so a reader can check its output:
 

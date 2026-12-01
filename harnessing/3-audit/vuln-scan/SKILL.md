@@ -51,7 +51,6 @@ allowed-tools:
   - Bash(python3 *-m traust.cli reporting validate:*)
   # the CVSS calculator: scores a FIRST vector (`--vector`), never authors one
   - Bash(python3 *-m traust.cli reporting rate-cvss:*)
-  - Bash(python3 *-m traust.cli impact adjudicate:*)
   - Bash(python3 *-m traust.cli adapters checkov:*)
   - Bash(python3 *-m traust.cli adapters opengrep:*)
   - Bash(python3 *-m traust.cli adapters llm-app:*)
@@ -285,13 +284,6 @@ as `"ran"`/`"skipped: <reason>"` in
   approximation, never promoted on their own (see `/secure-code-audit`,
   *Deterministic dependency pre-scan*, item 4). `dependency_scope: test`
   / `dev` marks test or dev dependencies, which are not shipped code.
-  File the candidates through `python3 -m traust.cli impact adjudicate
-  --repo-url <url> --sha <commit> --osv <osv.json>` (no `--analyze`: this
-  mode stays read-only on the target) and copy its `findings`,
-  `not_affected` and `dependency_audit` entries, per
-  [Dependency and advisory findings](../../../docs/report-structure.md#dependency-and-advisory-findings-affected-or-not-affected).
-  Without recorded impact analyses for the commit, every match is a
-  finding, unverified: nothing is eliminated.
 
 ### Dedupe against the baseline
 

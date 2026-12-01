@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from traust_core.v1.providers.base import Acquisition, Readiness, Result
 from traust_core.v1.providers.forge_archive import ArchiveCheckout
+from traust_core.v1.providers.mirror import MirrorCheckout
 from traust_core.v1.providers.sources import CheckoutRequest, Workspace
 from traust_core.v1.providers.syft import SyftSbom
 
@@ -98,12 +99,17 @@ def test_an_in_range_match_is_an_unverified_finding_and_a_floor_is_a_lead(
     assert finding["dependency"]["classification"] == "likely_affected"
     assert finding["dependency"]["fixed_version"] == "4.17.21"
     assert (finding["unverified"], finding["scanners"]) == (True, ["osv-scanner"])
-    [lead] = doc["dependency_audit"]
+    [lead] = doc["leads"]
     assert (lead["version_basis"], lead["declared_version"], lead["reason"]) == (
         "manifest-floor",
         "4.0.0",
         "no_installed_version",
     )
+    # the report's own dependency_audit entry shape, nothing more
+    [entry] = doc["dependency_audit"]
+    assert set(entry) == {"package", "version", "status", "notes"}
+    assert (entry["package"], entry["version"]) == ("lodash", "4.0.0")
+    assert "no_installed_version" in entry["notes"]
 
 
 def test_an_sbom_given_as_a_document_leaves_coverage_unknown(home: Path, tmp_path: Path) -> None:
@@ -119,3 +125,74 @@ def test_the_command_refuses_without_a_scanner_output_or_with_scan_alone(home: P
         run(impact.adjudicate, home, "--repo-url", REPO, "--sha", SHA)
     with pytest.raises(SystemExit):
         run(impact.adjudicate, home, "--repo-url", REPO, "--sha", SHA, "--osv", "x", "--scan")
+
+
+def test_an_analysis_that_cannot_run_degrades_the_run_but_files_every_match(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    unknown = dict(candidate("4.17.20"), osv_id="GHSA-zzzz-zzzz-zzzz")
+    rc, doc = adjudicate(
+        home, "--osv", str(osv(tmp_path, candidate("4.17.20"), unknown)), "--analyze"
+    )
+    assert rc == 3  # degraded, as the adapters
+    assert doc["status"] == "degraded"
+    assert {a["advisory"]: a["status"].split(":")[0] for a in doc["analyzed"]} == {
+        LODASH.identifier: "1 recorded",
+        "GHSA-zzzz-zzzz-zzzz": "not analysed",
+    }
+    assert len(doc["findings"]) == 2  # the unanalysed match is still a finding
+
+
+def test_a_failing_analysis_never_loses_the_adjudication(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+
+    def fails(*_: object, **__: object) -> list[Any]:
+        raise OSError("the forge refused the clone")
+
+    monkeypatch.setattr(impact, "_analyze_commit", fails)
+    rc, doc = adjudicate(home, "--osv", str(osv(tmp_path, candidate("4.17.20"))), "--analyze")
+    assert rc == 3
+    [finding] = doc["findings"]
+    assert finding["unverified"] is True
+    assert "forge refused" in doc["analyzed"][0]["status"]
+
+
+def test_scan_clones_the_commit_once_for_every_advisory(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_impact_doors import Lookup
+
+    other = LODASH.model_copy(update={"identifier": "GHSA-aaaa-bbbb-cccc"})
+    served = {LODASH.identifier: LODASH, other.identifier: other}
+
+    def record(self: Any, identifier: str) -> Any:
+        when = datetime.now(UTC)
+        return Result(served.get(identifier), Acquisition(provider="osv", acquired_at=when))
+
+    monkeypatch.setattr(Lookup, "record", record)
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    clones: list[str] = []
+    tree = tmp_path / "scan-tree"
+    tree.mkdir()
+
+    def counted(self: Any, request: CheckoutRequest) -> Any:
+        clones.append(str(request.ref))
+        workspace = Workspace(repo=request.repo, sha=request.ref, path=tree, provider=self.name)
+        return Result(workspace, Acquisition(provider="mirror", acquired_at=datetime.now(UTC)))
+
+    for provider in (ArchiveCheckout, MirrorCheckout):
+        monkeypatch.setattr(provider, "checkout", counted)
+        monkeypatch.setattr(provider, "release", lambda self, workspace: None)
+    second = dict(candidate("4.17.20"), osv_id=other.identifier)
+    rc, doc = adjudicate(
+        home, "--osv", str(osv(tmp_path, candidate("4.17.20"), second)), "--analyze", "--scan"
+    )
+    assert [a["status"] for a in doc["analyzed"]] == ["1 recorded", "1 recorded"], doc["analyzed"]
+    assert rc == 0
+    assert clones == [SHA]  # one checkout for both advisories

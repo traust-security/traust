@@ -29,9 +29,10 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from traust_core.v1.context import CheckoutRequest, Context, Services
-from traust_core.v1.errors import NotFoundError, ValidationError
+from traust_core.v1.errors import NotFoundError, TraustError, ValidationError
 from traust_core.v1.models.artifacts import BelowRangeVerdictsArtifact
 from traust_core.v1.models.below_range import BelowRangeInput, BelowRangeStatus
 from traust_core.v1.models.common import Provenance
@@ -39,6 +40,7 @@ from traust_core.v1.models.dependencies import (
     AdvisoryRecord,
     ImpactAnalysis,
     MatchAdjudications,
+    MatchLead,
     MatchOutcome,
     SweepStatus,
     Version,
@@ -184,6 +186,30 @@ def symbols(argv: list[str] | None = None) -> int:
     return run(call)
 
 
+class _SharedCheckout:
+    """One commit's checkout, made the first time an analysis needs it and released once: an
+    adjudication analysing many advisories at one commit clones it a single time."""
+
+    def __init__(self, core: Context, services: Services) -> None:
+        self._core, self._services = core, services
+        self._workspace: Any = None
+
+    def path(self, repository_url: str, sha: str) -> Path:
+        if self._workspace is None:
+            self._workspace = self._services.checkouts.checkout(
+                CheckoutRequest(
+                    repo=HttpsRepoUrl.parse(repository_url, self._core.config.forge_hosts),
+                    ref=GitSha.parse(sha),
+                )
+            ).data
+        return Path(self._workspace.path)
+
+    def release(self) -> None:
+        if self._workspace is not None:
+            self._services.checkouts.release(self._workspace)
+            self._workspace = None
+
+
 def _analyze_commit(
     core: Context,
     services: Services,
@@ -192,25 +218,25 @@ def _analyze_commit(
     scan: bool,
     judged: list[str],
     feature_desc: str | None,
+    checkout: _SharedCheckout | None = None,
 ) -> list[tuple[str, str, ImpactAnalysis]]:
     """Analyse one commit for one advisory and record each package version Core prepared:
-    with `scan`, the commits its SBOMs leave undecided are cloned and the tiers run."""
+    with `scan`, the commits its SBOMs leave undecided are cloned and the tiers run (once per
+    commit when the caller shares a checkout)."""
     exposure = services.exposure
     version = harness_version()
     # Core prepares every applicable package for this commit.
     prepared = exposure.prepare(advisory_id, ref_id, judged=judged)
     if scan and any(p.evidence.classification(p.package.ecosystem) in UNDECIDED for p in prepared):
         [subject] = {item.subject for item in prepared}
-        workspace = services.checkouts.checkout(
-            CheckoutRequest(
-                repo=HttpsRepoUrl.parse(subject.repository_url, core.config.forge_hosts),
-                ref=GitSha.parse(subject.sha),
-            )
-        ).data
+        own = checkout is None
+        shared = checkout or _SharedCheckout(core, services)
         try:
-            prepared = exposure.prepare(advisory_id, ref_id, workspace.path, judged)
+            path = shared.path(subject.repository_url, subject.sha)
+            prepared = exposure.prepare(advisory_id, ref_id, path, judged)
         finally:
-            services.checkouts.release(workspace)
+            if own:
+                shared.release()
     recorded = []
     for item in prepared:
         source = Provenance(
@@ -348,6 +374,7 @@ def adjudicate(argv: list[str] | None = None) -> int:
         ap.error("--scan runs the analysis tiers: give --analyze too")
     if not (args.osv or args.grype or args.govulncheck):
         ap.error("give at least one scanner output: --osv, --grype or --govulncheck")
+    degraded = [False]
 
     def call() -> str | None:
         osv = _read_json(args.osv, "--osv")
@@ -362,28 +389,46 @@ def adjudicate(argv: list[str] | None = None) -> int:
         matches, leads = exposure.scanner_matches(osv=osv, grype=grype, govulncheck=govulncheck)
         analyzed: list[dict[str, str]] = []
         if args.analyze:
-            for identifier in dict.fromkeys(m.advisory for m in matches):
-                found = exposure.find_advisory(identifier)
-                if found is None or found.advisory_id is None:
-                    analyzed.append({"advisory": identifier, "status": "unknown advisory"})
-                    continue
-                try:
-                    done = _analyze_commit(
-                        core, services, found.advisory_id, ref_id, args.scan, [], None
+            shared = _SharedCheckout(core, services)
+            try:
+                for identifier in dict.fromkeys(m.advisory for m in matches):
+                    analyzed.append(
+                        _analyze_one(core, services, identifier, ref_id, args.scan, shared)
                     )
-                except (NotFoundError, ValidationError) as e:
-                    # adjudicate names the gap: no row is never read as clean
-                    analyzed.append({"advisory": identifier, "status": f"not analysed: {e}"})
-                    continue
-                analyzed.append({"advisory": identifier, "status": f"{len(done)} recorded"})
+            finally:
+                shared.release()
         report = exposure.adjudicate(ref_id, matches, leads)
-        text = json.dumps(_adjudication_doc(report, analyzed), indent=2)
+        doc = _adjudication_doc(report, analyzed)
+        degraded[0] = doc["status"] == "degraded"
+        text = json.dumps(doc, indent=2)
         if args.out is None:
             return text
         args.out.write_text(text + "\n", encoding="utf-8")
         return None
 
-    return run(call)
+    rc = run(call)
+    # degraded (exit 3, as the adapters): an analysis didn't run; its matches are findings
+    return 3 if rc == 0 and degraded[0] else rc
+
+
+def _analyze_one(
+    core: Context,
+    services: Services,
+    identifier: str,
+    ref_id: uuid.UUID,
+    scan: bool,
+    shared: _SharedCheckout,
+) -> dict[str, str]:
+    """One advisory's analysis of the commit; a failure is reported, never fatal: the
+    adjudication still files every match (one without a recorded analysis stays a finding)."""
+    try:
+        found = services.exposure.find_advisory(parse_advisory_identifier(identifier))
+        if found is None or found.advisory_id is None:
+            return {"advisory": identifier, "status": "not analysed: unknown advisory"}
+        done = _analyze_commit(core, services, found.advisory_id, ref_id, scan, [], None, shared)
+    except (OSError, TraustError) as e:
+        return {"advisory": identifier, "status": f"not analysed: {e}"}
+    return {"advisory": identifier, "status": f"{len(done)} recorded"}
 
 
 def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]) -> dict:
@@ -410,12 +455,37 @@ def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]
                 "rationale": r.rationale,
             }
         )
+    skipped = [a for a in analyzed if a["status"].startswith("not analysed")]
     return {
         "repository_ref_id": str(report.repository_ref_id),
+        # degraded: an analysis didn't run; record deterministic_steps["impact-analysis"] as
+        # degraded with a coverage gap naming these advisories, never as "ran"
+        "status": "degraded" if skipped else "complete",
         "analyzed": analyzed,
         "findings": findings,
         "not_affected": eliminated,
-        "dependency_audit": [lead.model_dump(mode="json") for lead in report.leads],
+        # the report's dependency_audit.entries shape; `leads` keeps each in full
+        "dependency_audit": [_audit_entry(lead) for lead in report.leads],
+        "leads": [lead.model_dump(mode="json") for lead in report.leads],
+    }
+
+
+def _audit_entry(lead: MatchLead) -> dict[str, str]:
+    """A lead as a report `dependency_audit` entry: package, version, status, notes."""
+    facts = [
+        lead.advisory or "advisory id missing",
+        f"not a match: {lead.reason.value}",
+        f"from {lead.scanner.value}",
+    ]
+    if lead.version_basis:
+        facts.append(f"version basis {lead.version_basis}")
+    if lead.ecosystem:
+        facts.append(f"ecosystem {lead.ecosystem.value}")
+    return {
+        "package": lead.module or "unidentified",
+        "version": lead.declared_version or "unknown",
+        "status": "lead",
+        "notes": "; ".join(facts),
     }
 
 
