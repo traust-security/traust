@@ -33,7 +33,7 @@ python3 -m traust.cli check skill-alignment      # equivalent
 | `dashboard` | Dashboard rebuilds, the team report, one insight view, the recorded SLA policy and the local LoC explorer | `explore-loc`, `refresh`, `sla-policy`, `team-report`, `view` |
 | `feeds` | Security feed snapshots, CVE provenance (traust-core) and the product-definitions cache | `fetch`, `fetch-products`, `reconcile-cve-provenance` |
 | `findings` | Core-backed findings, immutable claim-correction proposals and human-authorized acceptance | `apply`, `baseline`, `claim`, `confirm`, `correction-request`, `decide`, `find`, `history`, `import`, `queue`, `rebaseline`, `record`, `refuted`, `reject`, `request`, `review-cases`, `sarif`, `status`, `summary`, `surfaces`, `tickets`, `timeline`, `verified-fix-mtta` |
-| `impact` | Impact analysis; `export` reads the retained advisory-wide fleet view; `manifest-sbom` is the `manifest_sbom` materializer, `below-range-scan` the `below_range_packets` one, `below-range-review` / `below-range-record` the review lane's doors | `analyze`, `below-range`, `below-range-record`, `below-range-review`, `below-range-scan`, `calibrate-rule-pack`, `cluster-state-diff`, `document`, `enrich`, `export`, `find`, `manifest-sbom`, `package`, `sbom`, `sweep`, `symbols` |
+| `impact` | Impact analysis; `export` reads the retained advisory-wide fleet view; `manifest-sbom` is the `manifest_sbom` materializer, `below-range-scan` the `below_range_packets` one, `below-range-review` / `below-range-record` the review lane's doors | `adjudicate`, `analyze`, `below-range`, `below-range-record`, `below-range-review`, `below-range-scan`, `calibrate-rule-pack`, `cluster-state-diff`, `document`, `enrich`, `export`, `find`, `manifest-sbom`, `package`, `sbom`, `sweep`, `symbols` |
 | `isolation` | Tenant-isolation review | `repos` |
 | `ledger` | Ledger audit (traust-core) and the doc-variance register | `audit`, `doc-variance` |
 | `metrics` | Metrics & spend | `attribute-spend`, `collect-spend`, `lane-costs` |
@@ -454,6 +454,16 @@ nominations, not proof that dynamic callers are absent; the tool never moves or
 deletes files. Run it with the checkout's installed dependency environment.
 
 ### Advisory inputs and sweep-generated analysis
+
+`impact adjudicate --repo-url <url> --sha <commit> [--osv FILE] [--grype FILE]
+[--govulncheck FILE] [--analyze [--scan]] [--out FILE]` joins one commit's scanner
+matches to its impact rows and files each by the dependency gate's table
+(docs/report-structure.md): `findings` (each with its `finding.dependency`
+block, gap, range statements and govulncheck trace), `not_affected` entries in
+the report's shape, and `dependency_audit` leads (candidates with no installed
+version, or an advisory id or package it couldn't read). `--analyze` runs
+`impact analyze` for the commit for every matched advisory first; without it,
+a match with no recorded analysis is a finding, never an elimination.
 
 `impact find`, `package`, `symbols`, `analyze` and `sweep` accept repeatable
 `--advisory-file <osv.json>` inputs exported from OSV's per-ID endpoint.

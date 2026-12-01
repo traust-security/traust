@@ -1,5 +1,5 @@
-"""``traust impact find|package|sbom|symbols|analyze|sweep|below-range``: the impact-analysis
-and dependency-watch skills' doors on traust-core.
+"""``traust impact find|package|sbom|symbols|analyze|adjudicate|sweep|below-range``: the
+impact-analysis and dependency-watch skills' doors on traust-core.
 
 find     an advisory as its source states it now: identity, aliases, affected packages and ranges
 package  the advisories affecting one package version, as their source lists them now
@@ -8,6 +8,8 @@ sbom     a commit's manifest SBOM (CycloneDX / SPDX JSON from syft or osv-scanne
 symbols  the functions the advisory's fix touched: published, or mined from its fix commits
 analyze  every commit the advisory reaches (or one): evidence, classification, an `impact`
          assessment each, and a dependency finding for each `affected` commit
+adjudicate  a commit's scanner matches (OSV pre-scan, grype, govulncheck) joined to its impact
+         rows and filed by the D8 table: findings, not_affected entries and dependency_audit leads
 sweep    which known advisories touch the recorded SBOMs at all, each with its `analyze` argv
 document a registered feed source's document for one identifier (NVD, Red Hat CSAF or VEX, ...)
 enrich   EPSS and KEV on the CVE-bearing items of findings/candidates artifacts, with the
@@ -35,6 +37,9 @@ from traust_core.v1.models.below_range import BelowRangeInput, BelowRangeStatus
 from traust_core.v1.models.common import Provenance
 from traust_core.v1.models.dependencies import (
     AdvisoryRecord,
+    ImpactAnalysis,
+    MatchAdjudications,
+    MatchOutcome,
     SweepStatus,
     Version,
     parse_advisory_identifier,
@@ -179,6 +184,46 @@ def symbols(argv: list[str] | None = None) -> int:
     return run(call)
 
 
+def _analyze_commit(
+    core: Context,
+    services: Services,
+    advisory_id: uuid.UUID,
+    ref_id: uuid.UUID,
+    scan: bool,
+    judged: list[str],
+    feature_desc: str | None,
+) -> list[tuple[str, str, ImpactAnalysis]]:
+    """Analyse one commit for one advisory and record each package version Core prepared:
+    with `scan`, the commits its SBOMs leave undecided are cloned and the tiers run."""
+    exposure = services.exposure
+    version = harness_version()
+    # Core prepares every applicable package for this commit.
+    prepared = exposure.prepare(advisory_id, ref_id, judged=judged)
+    if scan and any(p.evidence.classification(p.package.ecosystem) in UNDECIDED for p in prepared):
+        [subject] = {item.subject for item in prepared}
+        workspace = services.checkouts.checkout(
+            CheckoutRequest(
+                repo=HttpsRepoUrl.parse(subject.repository_url, core.config.forge_hosts),
+                ref=GitSha.parse(subject.sha),
+            )
+        ).data
+        try:
+            prepared = exposure.prepare(advisory_id, ref_id, workspace.path, judged)
+        finally:
+            services.checkouts.release(workspace)
+    recorded = []
+    for item in prepared:
+        source = Provenance(
+            run_id=uuid.uuid4(),
+            source=SourceType.IMPACT_REPORT,
+            occurred_at=datetime.now(UTC),
+        )
+        doc = item.document(version, feature_desc)
+        done = exposure.record(ref_id, doc, source)
+        recorded.append((item.subject.repository_url, item.subject.sha, done))
+    return recorded
+
+
 def analyze(argv: list[str] | None = None) -> int:
     ap = _parser("analyze", "Assess every commit an advisory reaches, or one, and record each.")
     ap.add_argument("advisory")
@@ -222,35 +267,12 @@ def analyze(argv: list[str] | None = None) -> int:
                     if r.repository_ref_id
                 )
             )
-        version = harness_version()
         judged = [s.strip() for s in args.symbols.split(",") if s.strip()]
         recorded = []
         for ref_id in commits:
-            # Core prepares every applicable package for this commit.
-            prepared = exposure.prepare(advisory_id, ref_id, judged=judged)
-            if args.scan and any(
-                p.evidence.classification(p.package.ecosystem) in UNDECIDED for p in prepared
-            ):
-                [subject] = {item.subject for item in prepared}
-                workspace = services.checkouts.checkout(
-                    CheckoutRequest(
-                        repo=HttpsRepoUrl.parse(subject.repository_url, core.config.forge_hosts),
-                        ref=GitSha.parse(subject.sha),
-                    )
-                ).data
-                try:
-                    prepared = exposure.prepare(advisory_id, ref_id, workspace.path, judged)
-                finally:
-                    services.checkouts.release(workspace)
-            for item in prepared:
-                source = Provenance(
-                    run_id=uuid.uuid4(),
-                    source=SourceType.IMPACT_REPORT,
-                    occurred_at=datetime.now(UTC),
-                )
-                doc = item.document(version, args.feature_desc)
-                done = exposure.record(ref_id, doc, source)
-                recorded.append((item.subject.repository_url, item.subject.sha, done))
+            recorded += _analyze_commit(
+                core, services, advisory_id, ref_id, args.scan, judged, args.feature_desc
+            )
         return {
             "advisory": record.identifier,
             "commits": len(commits),
@@ -285,6 +307,116 @@ def export(argv: list[str] | None = None) -> int:
         return None
 
     return run(call)
+
+
+def _read_json(path: Path | None, label: str) -> dict | None:
+    if path is None:
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValidationError(f"{label} {path}: not readable JSON ({e})") from e
+    if not isinstance(doc, dict):
+        raise ValidationError(f"{label} {path}: expected a JSON object")
+    return doc
+
+
+def adjudicate(argv: list[str] | None = None) -> int:
+    ap = _parser(
+        "adjudicate",
+        "Join a commit's scanner matches to its impact rows and file each by the D8 table.",
+    )
+    ap.add_argument("--repo-url", required=True, help="the audited repository")
+    ap.add_argument("--sha", required=True, help="the audited commit")
+    add_branch_arg(ap)
+    ap.add_argument("--osv", type=Path, help="`traust adapters osv` output (its candidates)")
+    ap.add_argument("--grype", type=Path, help="grype's JSON over the commit's or image's SBOM")
+    ap.add_argument("--govulncheck", type=Path, help="`traust adapters govulncheck` output")
+    ap.add_argument(
+        "--analyze",
+        action="store_true",
+        help="first analyse the commit for every matched advisory (`impact analyze --sha`)",
+    )
+    ap.add_argument(
+        "--scan",
+        action="store_true",
+        help="with --analyze: clone the commit when its SBOMs leave a package undecided",
+    )
+    ap.add_argument("-o", "--out", type=Path, help="write the JSON here instead of stdout")
+    args = ap.parse_args(argv)
+    if args.scan and not args.analyze:
+        ap.error("--scan runs the analysis tiers: give --analyze too")
+    if not (args.osv or args.grype or args.govulncheck):
+        ap.error("give at least one scanner output: --osv, --grype or --govulncheck")
+
+    def call() -> str | None:
+        osv = _read_json(args.osv, "--osv")
+        grype = _read_json(args.grype, "--grype")
+        govulncheck = _read_json(args.govulncheck, "--govulncheck")
+        core = _core(args.config_home)
+        services = core.services()
+        exposure = services.exposure
+        url = HttpsRepoUrl.parse(args.repo_url, core.config.forge_hosts)
+        repo = services.portfolio.register_repository(url, False)
+        ref_id = register_commit(services, repo.id, args.sha, args.branch).id
+        matches, leads = exposure.scanner_matches(osv=osv, grype=grype, govulncheck=govulncheck)
+        analyzed: list[dict[str, str]] = []
+        if args.analyze:
+            for identifier in dict.fromkeys(m.advisory for m in matches):
+                found = exposure.find_advisory(identifier)
+                if found is None or found.advisory_id is None:
+                    analyzed.append({"advisory": identifier, "status": "unknown advisory"})
+                    continue
+                try:
+                    done = _analyze_commit(
+                        core, services, found.advisory_id, ref_id, args.scan, [], None
+                    )
+                except (NotFoundError, ValidationError) as e:
+                    # adjudicate names the gap: no row is never read as clean
+                    analyzed.append({"advisory": identifier, "status": f"not analysed: {e}"})
+                    continue
+                analyzed.append({"advisory": identifier, "status": f"{len(done)} recorded"})
+        report = exposure.adjudicate(ref_id, matches, leads)
+        text = json.dumps(_adjudication_doc(report, analyzed), indent=2)
+        if args.out is None:
+            return text
+        args.out.write_text(text + "\n", encoding="utf-8")
+        return None
+
+    return run(call)
+
+
+def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]) -> dict:
+    """The adjudication in the report's own shapes: `findings` to file (each with its
+    `finding.dependency` block), `not_affected` entries to copy into the report section, and
+    `dependency_audit` leads, beside the full result."""
+    findings, eliminated = [], []
+    for r in report.results:
+        dependency = r.dependency.model_dump(mode="json", exclude_none=True)
+        if r.outcome == MatchOutcome.NOT_AFFECTED:
+            eliminated.append({"dependency": dependency, "rationale": r.rationale})
+            continue
+        findings.append(
+            {
+                "dependency": dependency,
+                "aliases": list(r.aliases),
+                "scanners": [str(s) for s in r.scanners],
+                "unverified": r.unverified,
+                "gap": r.gap.value if r.gap else None,
+                "range_conflict": [s.model_dump(mode="json") for s in r.range_conflict],
+                "govulncheck": r.govulncheck.value if r.govulncheck else None,
+                "govulncheck_trace": list(r.govulncheck_trace),
+                "core_finding_id": str(r.finding_id) if r.finding_id else None,
+                "rationale": r.rationale,
+            }
+        )
+    return {
+        "repository_ref_id": str(report.repository_ref_id),
+        "analyzed": analyzed,
+        "findings": findings,
+        "not_affected": eliminated,
+        "dependency_audit": [lead.model_dump(mode="json") for lead in report.leads],
+    }
 
 
 def sweep(argv: list[str] | None = None) -> int:

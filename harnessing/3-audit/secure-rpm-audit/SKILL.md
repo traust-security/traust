@@ -215,7 +215,9 @@ unverified, at the advisory's selected authority band ([Severity authoring](../.
    upstream row never makes the match not affected. With no pinned
    upstream commit, or for C/C++ and distro packages, record
    `deterministic_steps["impact-analysis"]: "skipped: <reason>"` with a
-   coverage gap.
+   coverage gap. Never take `impact adjudicate`'s `not_affected` entries
+   for an upstream commit: they speak for that commit, not the package
+   this spec builds.
 
 The match is **not affected**, recorded as an entry in the report's
 `not_affected` section with its `dependency` block and rationale, on one of:

@@ -1,0 +1,117 @@
+"""`traust impact adjudicate` end to end on traust-core: a commit's scanner matches filed by its
+impact rows, in the report's own shapes (CVSS plan step 4, D7, D8)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from traust_core.v1.providers.base import Acquisition, Readiness, Result
+from traust_core.v1.providers.forge_archive import ArchiveCheckout
+from traust_core.v1.providers.sources import CheckoutRequest, Workspace
+from traust_core.v1.providers.syft import SyftSbom
+
+from tests.test_impact_doors import LODASH, REPO, SHA, home, run, sbom
+from traust.cli import impact
+
+__all__ = ["home"]
+
+
+def scanned(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str) -> None:
+    """The commit's manifest SBOM as a scan records it (with its coverage), lodash at
+    `version`; the checkout holds no other manifest."""
+    tree = tmp_path / "tree"
+    tree.mkdir(exist_ok=True)
+
+    def checkout(self: Any, request: CheckoutRequest) -> Result[Workspace]:
+        workspace = Workspace(repo=request.repo, sha=request.ref, path=tree, provider=self.name)
+        return Result(
+            workspace, Acquisition(provider="forge-archive", acquired_at=datetime.now(UTC))
+        )
+
+    def acquire(self: Any, request: Any) -> Result[bytes]:
+        raw = sbom(tmp_path, version).read_bytes()
+        return Result(
+            raw, Acquisition(provider="syft", acquired_at=datetime.now(UTC), version="1.51.1")
+        )
+
+    monkeypatch.setattr(SyftSbom, "check", lambda self: Readiness(ready=True))
+    monkeypatch.setattr(SyftSbom, "acquire", acquire)
+    monkeypatch.setattr(ArchiveCheckout, "checkout", checkout)
+    monkeypatch.setattr(ArchiveCheckout, "release", lambda self, workspace: None)
+
+
+def osv(tmp_path: Path, *candidates: dict[str, Any]) -> Path:
+    path = tmp_path / "osv.json"
+    path.write_text(json.dumps({"provenance": {"status": "complete"}, "candidates": candidates}))
+    return path
+
+
+def candidate(version: str, basis: str = "locked") -> dict[str, Any]:
+    return {
+        "osv_id": LODASH.identifier,
+        "ecosystem": "npm",
+        "package": "lodash",
+        "found_version": version,
+        "version_basis": basis,
+    }
+
+
+def adjudicate(home: Path, *argv: str) -> tuple[int, dict[str, Any]]:
+    rc, out = run(impact.adjudicate, home, "--repo-url", REPO, "--sha", SHA, *argv)
+    return rc, json.loads(out) if out.strip() else {}
+
+
+def test_an_out_of_range_match_is_a_not_affected_entry_once_analysed(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.21")
+    assert run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)[0] == 0
+    scans = osv(tmp_path, candidate("4.17.21"))
+    rc, before = adjudicate(home, "--osv", str(scans))
+    assert rc == 0
+    [finding] = before["findings"]  # no recorded analysis yet: never eliminated
+    assert finding["unverified"] is True and before["not_affected"] == []
+    rc, after = adjudicate(home, "--osv", str(scans), "--analyze")
+    assert rc == 0
+    assert after["analyzed"] == [{"advisory": LODASH.identifier, "status": "1 recorded"}]
+    [entry] = after["not_affected"]
+    assert after["findings"] == []
+    assert entry["dependency"]["classification"] == "version_not_in_range"
+    assert entry["dependency"]["impact_artifact"]
+    assert entry["dependency"]["installed_version"] == "4.17.21"
+    assert entry["rationale"]
+
+
+def test_an_in_range_match_is_an_unverified_finding_and_a_floor_is_a_lead(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    scans = osv(tmp_path, candidate("4.17.20"), candidate("4.0.0", "manifest-floor"))
+    rc, doc = adjudicate(home, "--osv", str(scans), "--analyze")
+    assert rc == 0
+    [finding] = doc["findings"]
+    assert finding["dependency"]["classification"] == "likely_affected"
+    assert finding["dependency"]["fixed_version"] == "4.17.21"
+    assert (finding["unverified"], finding["scanners"]) == (True, ["osv-scanner"])
+    [lead] = doc["dependency_audit"]
+    assert (lead["version_basis"], lead["declared_version"]) == ("manifest-floor", "4.0.0")
+
+
+def test_an_sbom_given_as_a_document_leaves_coverage_unknown(home: Path, tmp_path: Path) -> None:
+    run(impact.sbom, home, str(sbom(tmp_path, "4.17.21")), "--repo-url", REPO, "--sha", SHA)
+    rc, doc = adjudicate(home, "--osv", str(osv(tmp_path, candidate("4.17.21"))), "--analyze")
+    assert rc == 0
+    [finding] = doc["findings"]
+    assert finding["gap"] == "coverage_unknown"  # no scan's coverage: never read as clean
+
+
+def test_the_command_refuses_without_a_scanner_output_or_with_scan_alone(home: Path) -> None:
+    with pytest.raises(SystemExit):
+        run(impact.adjudicate, home, "--repo-url", REPO, "--sha", SHA)
+    with pytest.raises(SystemExit):
+        run(impact.adjudicate, home, "--repo-url", REPO, "--sha", SHA, "--osv", "x", "--scan")
