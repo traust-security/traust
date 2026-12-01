@@ -1934,3 +1934,17 @@ class TestHarnessVersion:
         v = harness_version()
         assert isinstance(v, str)
         assert len(v) >= 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "category"),
+    [
+        ("triage-false-positive", "triage_fp"),
+        ("triage-not-affected", "triage_not_affected"),
+        ("something-else", "other"),
+    ],
+)
+def test_each_triage_refutation_skip_is_its_own_not_attempted_category(reason, category):
+    from report import not_attempted_category
+
+    assert not_attempted_category(reason) == category

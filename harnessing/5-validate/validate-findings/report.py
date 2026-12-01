@@ -30,6 +30,27 @@ else:
     from scope import Scope
 
 
+def not_attempted_category(reason: str | None) -> str:
+    """The report's bucket for a not-attempted reason; each triage refutation is its own
+    disposition (triage-false-positive, triage-not-affected), never "other"."""
+    r = (reason or "").lower()
+    if "false-positive" in r:
+        return "triage_fp"
+    if "not-affected" in r:
+        return "triage_not_affected"
+    if r.startswith("wrong-surface"):
+        return "wrong_surface"
+    if r.startswith("needs-credential"):
+        return "needs_credential"
+    if "no-poc" in r or "no-adapter" in r:
+        return "no_poc"
+    if r.startswith("precondition") or "not-found" in r or "missing" in r:
+        return "env"
+    if r.startswith("destructive"):
+        return "policy"
+    return "other"
+
+
 def harness_version() -> str:
     """Return '<VERSION>-<short-sha>' for the traust checkout."""
     here = Path(__file__).resolve()
@@ -216,24 +237,8 @@ def build_validation_json(
     for k in ("confirmed", "refuted", "inconclusive", "blocked_by_scope", "not_attempted"):
         by_verdict.setdefault(k, 0)
 
-    def _na_cat(reason: str | None) -> str:
-        r = (reason or "").lower()
-        if "false-positive" in r:
-            return "triage_fp"
-        if r.startswith("wrong-surface"):
-            return "wrong_surface"
-        if r.startswith("needs-credential"):
-            return "needs_credential"
-        if "no-poc" in r or "no-adapter" in r:
-            return "no_poc"
-        if r.startswith("precondition") or "not-found" in r or "missing" in r:
-            return "env"
-        if r.startswith("destructive"):
-            return "policy"
-        return "other"
-
     not_attempted_by_reason = Counter(
-        _na_cat(vf["not_attempted_reason"])
+        not_attempted_category(vf["not_attempted_reason"])
         for vf in validated.values()
         if vf["verdict"] == "not_attempted"
     )

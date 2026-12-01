@@ -1216,10 +1216,11 @@ FALSE_POSITIVE requires ANY of: unreachable from untrusted input;
 adequately protected on all paths; scanner misread the code; an exclusion
 rule other than 13 applies.
 
-NOT_AFFECTED (advisory-backed findings only, where the finding carries
-`finding.dependency`): the advisory is real and the vulnerable dependency
-ships, but this build or deployment never reaches the vulnerable code, or a
-vendor not-affected statement covers this release. Cite the file:line that
+NOT_AFFECTED (advisory-backed findings only, as *Advisory-backed findings*
+defines them: the finding carries `finding.dependency` or links an advisory
+by `finding.advisory_id`): the advisory is real and the vulnerable code
+ships, but this build or deployment never reaches it, or a vendor
+not-affected statement covers this release. Cite the file:line that
 proves it never runs here. Use REFUTE_REASON: n/a. For any other finding
 never use NOT_AFFECTED; for an advisory, an unreachable vulnerable function
 is NOT_AFFECTED, not FALSE_POSITIVE (the advisory itself is not wrong).
@@ -2062,7 +2063,7 @@ or request another intake merely because it is empty. Neither valid zero
 counts nor an admission gap proves the repository secure.
 
 ```
-Triage complete: {N} findings -> {T} non-weakness true positives, {G} confirmed weaknesses, {U} undetermined, {F} false positives, {D} duplicates.
+Triage complete: {N} findings -> {T} non-weakness true positives, {G} confirmed weaknesses, {U} undetermined, {F} false positives, {A} not affected, {D} duplicates.
 
   CRITICAL: {n} {title of top CRITICAL, owner_hint}
   HIGH:   {n}   {title of top HIGH, owner_hint}
