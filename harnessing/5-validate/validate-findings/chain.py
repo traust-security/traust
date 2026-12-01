@@ -17,6 +17,10 @@ from dataclasses import dataclass
 from itertools import count
 from pathlib import Path
 
+# Triage refutations: the claim is wrong (false_positive) or a real issue doesn't apply here
+# (not_affected). Neither is a chain link.
+REFUTED_TRIAGE_VERDICTS = frozenset({"false_positive", "not_affected"})
+
 # ---------------------------------------------------------------------------
 # capability vocabulary — what a successful exploit YIELDS, and what a
 # finding REQUIRES. Edges finding_A -> finding_B exist when
@@ -248,7 +252,7 @@ def build_graph(findings: Iterable, threat_model) -> tuple[set[Node], dict[Node,
 
     f_by_id = {}
     for f in findings:
-        if getattr(f, "triage_verdict", None) == "false_positive":
+        if getattr(f, "triage_verdict", None) in REFUTED_TRIAGE_VERDICTS:
             continue
         fn = Node("finding", f.id)
         req, yld = _finding_caps(f)
@@ -333,7 +337,7 @@ def find_chains(
     pool = [
         f
         for f in findings
-        if getattr(f, "triage_verdict", None) != "false_positive"
+        if getattr(f, "triage_verdict", None) not in REFUTED_TRIAGE_VERDICTS
         and getattr(f, "surface", "runtime") == "runtime"
     ]
     if len(pool) > max_chain_findings:
