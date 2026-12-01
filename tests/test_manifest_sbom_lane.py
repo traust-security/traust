@@ -266,3 +266,41 @@ def test_a_bad_head_archive_degrades_that_head_not_the_walk() -> None:
     assert failing.asked == [
         (UUID(int=2), {"run_order_id": ORDER, "worker": WORKER, "lease_generation": 17})
     ]
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServiceError("archive: HTTP 401", status=401), OrderReason.SOURCE_UNAVAILABLE),
+        (ConfigError("forge_tokens.github.com names unset variable"), OrderReason.BAD_REQUEST),
+        (ConflictError("stale lease generation"), OrderReason.RUNNER_CRASHED),
+    ],
+    ids=["source unavailable", "not configured", "lost lease"],
+)
+def test_a_failed_walk_still_names_the_sboms_it_recorded(
+    error: Exception, reason: OrderReason
+) -> None:
+    # Head 1 is recorded before head 2 fails: the failed result keeps naming head 1's SBOM.
+    heads = [
+        type("Head", (), {"id": UUID(int=1), "manifest_sbom_id": None}),
+        type("Head", (), {"id": UUID(int=2), "manifest_sbom_id": None}),
+    ]
+
+    class TwoHeadPortfolio(Portfolio):
+        def tracked_refs_of(self, repository_id: UUID) -> list[Any]:
+            return heads
+
+    class SecondHeadFails(Exposure):
+        def record_manifest_sbom(self, repository_ref_id: UUID, **claim: Any) -> Any:
+            if repository_ref_id == UUID(int=2):
+                raise error
+            return super().record_manifest_sbom(repository_ref_id, **claim)
+
+    services = Services(SecondHeadFails())  # type: ignore[arg-type]
+    services.portfolio = TwoHeadPortfolio()  # type: ignore[assignment]
+    result = materialize(services)
+    assert (result.outcome, result.reason, result.written) == (
+        JobResult.failed(reason).outcome,
+        reason,
+        (str(SBOM_ID),),
+    )

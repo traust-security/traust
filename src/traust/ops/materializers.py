@@ -125,11 +125,21 @@ class RepoStateMaterializer:
         return JobResult.succeeded() if not degraded else JobResult.partly(degraded)
 
 
-def _lease_conflict(request: AssetRequest, error: ConflictError) -> JobResult:
+def _lease_conflict(
+    request: AssetRequest, error: ConflictError, written: Sequence[str] = ()
+) -> JobResult:
     """Core refused the write because this claim is no longer the order's (a stale or
-    reassigned lease generation): a lost lease, as event_validate reports it, not bad input."""
+    reassigned lease generation): a lost lease, as event_validate reports it, not bad input.
+    What was already written stays named."""
     log.warning("run %s: lease conflict: %s: %s", request.run_id, OrderReason.RUNNER_CRASHED, error)
-    return JobResult.failed(OrderReason.RUNNER_CRASHED)
+    return _failed(OrderReason.RUNNER_CRASHED, written)
+
+
+def _failed(reason: OrderReason, written: Sequence[str] = ()) -> JobResult:
+    """A failed result that still names what the run recorded before it failed: core's
+    `failed` constructor carries no outputs, so they are set on the result itself."""
+    result = JobResult.failed(reason)
+    return result.model_copy(update={"written": tuple(written)}) if written else result
 
 
 class ManifestSbomMaterializer:
@@ -183,7 +193,7 @@ class ManifestSbomMaterializer:
                 )
             except ConflictError as e:
                 # The claim is no longer this order's: stop the walk, record nothing more.
-                return _lease_conflict(request, e)
+                return _lease_conflict(request, e, written)
             except ValidationError as e:
                 # One branch's archive is unreadable (an unsafe member, an over-cap tree):
                 # that head degrades, and the walk keeps the repository's other lines.
@@ -194,11 +204,11 @@ class ManifestSbomMaterializer:
                 continue
             except (ConfigError, ForbiddenError) as e:
                 log.warning("run %s: %s: %s", request.run_id, OrderReason.BAD_REQUEST, e)
-                return JobResult.failed(OrderReason.BAD_REQUEST)
+                return _failed(OrderReason.BAD_REQUEST, written)
             except ServiceError as e:
                 if e.status != HTTPStatus.NOT_FOUND:
                     log.warning("run %s: %s: %s", request.run_id, OrderReason.SOURCE_UNAVAILABLE, e)
-                    return JobResult.failed(OrderReason.SOURCE_UNAVAILABLE)
+                    return _failed(OrderReason.SOURCE_UNAVAILABLE, written)
                 log.warning(
                     "run %s: %s: head gone at the forge: %s",
                     request.run_id,
