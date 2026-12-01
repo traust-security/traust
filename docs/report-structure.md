@@ -292,8 +292,8 @@ are traust-contracts' own: the `finding.dependency` block, the
      - Each `not_affected[]` entry is the report's `not_affected` entry,
        verbatim.
      - Each `dependency_audit[]` lead is a `dependency_audit` entry with a
-       `coverage_gaps` entry naming why it isn't a match: no installed
-       version, or an advisory id or package the adjudicator couldn't read.
+       `coverage_gaps` entry naming its `reason`: no installed version, or
+       an advisory id, ecosystem or package the adjudicator couldn't read.
    - **A row counts only when its commit is the source the audited artifact
      ships:** the audited repository's commit, or an image's `vcs-ref`.
      Adjudicate against that commit only. A row for another commit, such as

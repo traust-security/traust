@@ -99,7 +99,11 @@ def test_an_in_range_match_is_an_unverified_finding_and_a_floor_is_a_lead(
     assert finding["dependency"]["fixed_version"] == "4.17.21"
     assert (finding["unverified"], finding["scanners"]) == (True, ["osv-scanner"])
     [lead] = doc["dependency_audit"]
-    assert (lead["version_basis"], lead["declared_version"]) == ("manifest-floor", "4.0.0")
+    assert (lead["version_basis"], lead["declared_version"], lead["reason"]) == (
+        "manifest-floor",
+        "4.0.0",
+        "no_installed_version",
+    )
 
 
 def test_an_sbom_given_as_a_document_leaves_coverage_unknown(home: Path, tmp_path: Path) -> None:
