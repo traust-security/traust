@@ -44,6 +44,10 @@ allowed-tools:
 
 # patch
 
+For a scheduled run, take `--lease-generation N` from the session invocation
+(before interpreting positional inputs). Keep the inherited `TRAUST_RUN_ID` and pass
+that exact N to prepare; never look it up again. Omit the flag in standalone runs.
+
 > **Paths.** `analysis-results/…` and `progress-tracker/…` in this skill are the
 > default workspace layout. They resolve through `locations:` in `traust.yaml` in
 > `$TRAUST_CONFIG_HOME` (`docs/setup.md`, Storage locations); substitute your
@@ -188,7 +192,7 @@ flat `findings[]` of dicts. Pull what's present; never guess what's absent.
 
 ### 1a. Recognized containers (priority order)
 
-0. **A work item** (traust-core) — `traust remediation prepare <work-item>`
+0. **A work item** (traust-core) — `traust remediation prepare [--lease-generation N] <work-item>`
    (`traust remediation next --repo-url <url>` names the repository's
    oldest one still waiting for a patch). Read `.items[]`: each finding as
    it stands (`finding.title`, `effective_severity`, `cwes`, `locations[0]`
@@ -941,8 +945,7 @@ ported into this harness at v0.23.0 and modified per `CHANGELOG.md`.
 
 After this skill's report/artifact is written, declare the run's spend
 against the target so `estimate_scan` can calibrate per-skill cost
-models (contract: docs/model-routing.md; analysis:
-progress-tracker/metrics/estimate-calibration-analysis.md §F5):
+models (contract: docs/model-routing.md):
 
 ```bash
 python3 -m traust.cli registry models spend --skill patch \
@@ -970,8 +973,7 @@ Core's `traust pqc prescan`, exported unchanged for `/pqc-readiness`'s Layer 2.
 **Emits (terminal by design):** `./PATCHES/bug_NN/{patch.diff,
 patch_result.json}`, `PATCHES.md`, `PATCHES.json` are a
 **human-review packet, not a pipeline artifact** — no skill or script
-consumes them (verified repo-wide, docs-verification 2026-07-31
-wiring F4), and that is deliberate: this skill produces inert
+consumes them, and that is deliberate: this skill produces inert
 candidate diffs for a human to review and apply out-of-band, with no
 `--apply` flag anywhere. Applying a reviewed diff and verifying it is
 the `/remediate-finding` → `/verify-remediation` fork flow; a patch

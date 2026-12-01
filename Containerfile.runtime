@@ -21,7 +21,7 @@ ARG TRAUST_ENGINE_SHA=779471df5b9473bbf31cf0ad78d213f88bda9153
 # release carries.
 ARG PYTHON_VERSION=3.14.8
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:c4c285d42941ebb2bd4da878479008e1e4536bb599aad1dbe568f89de9053661 AS app-builder
+FROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:baafce2d34783a28b4a472779f304e97e00f9d35c99553bc53b068b14344d9a9 AS app-builder
 RUN microdnf install -y --setopt=install_weak_deps=0 git tar gzip python3.11 python3.11-pip \
     && microdnf clean all
 RUN python3.11 -m pip install --no-cache-dir uv==0.13.4
@@ -34,7 +34,7 @@ WORKDIR /opt/traust
 # traust-ledger, traust-core — through traust's [tool.uv.sources] — plus traust's
 # own runtime deps) and build traust itself as a wheel. The harness payload (harnessing/, config/,
 # docs/, bin/) is copied straight into the runtime stage below: it's data, not a dependency.
-COPY pyproject.toml uv.lock VERSION requirements.txt ./
+COPY pyproject.toml uv.lock requirements.txt ./
 COPY src/ ./src/
 COPY LICENSE NOTICE ./
 COPY LICENSES/ ./LICENSES/
@@ -82,7 +82,7 @@ COPY packs/      /harness/packs/
 COPY config/     /harness/config/
 COPY docs/       /harness/docs/
 COPY bin/        /harness/bin/
-COPY VERSION     /harness/
+
 RUN chown -R 1001:1001 /harness
 # Deployment config (traust.yaml, model-registry, …) is mounted, never baked in.
 ENV TRAUST_CONFIG_HOME=/harness/deploy-config

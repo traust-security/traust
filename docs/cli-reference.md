@@ -32,22 +32,22 @@ python3 -m traust.cli check skill-alignment      # equivalent
 | `config` | The config home's one file, `traust.yaml`: `migrate <old home>` writes it from a pre-traust.yaml home and reports every file (carried, dropped, a fact to record with its command) | `migrate` |
 | `dashboard` | Dashboard rebuilds, the team report, one insight view, the recorded SLA policy and the local LoC explorer | `explore-loc`, `refresh`, `sla-policy`, `team-report`, `view` |
 | `feeds` | Security feed snapshots, CVE provenance (traust-core) and the product-definitions cache | `fetch`, `fetch-products`, `reconcile-cve-provenance` |
-| `findings` | track-findings' and findings-db's doors on traust-core (`claim`, `correction-request` and `rebaseline` refuse until plan 15's decision 1) | `apply`, `baseline`, `claim`, `confirm`, `correction-request`, `decide`, `find`, `history`, `import`, `queue`, `rebaseline`, `record`, `refuted`, `reject`, `request`, `review-cases`, `sarif`, `status`, `summary`, `surfaces`, `tickets`, `timeline`, `verified-fix-mtta` |
+| `findings` | Core-backed findings, immutable claim-correction proposals and human-authorized acceptance | `apply`, `baseline`, `claim`, `confirm`, `correction-request`, `decide`, `find`, `history`, `import`, `queue`, `rebaseline`, `record`, `refuted`, `reject`, `request`, `review-cases`, `sarif`, `status`, `summary`, `surfaces`, `tickets`, `timeline`, `verified-fix-mtta` |
 | `impact` | Impact analysis; `export` reads the retained advisory-wide fleet view; `manifest-sbom` is the `manifest_sbom` materializer, `below-range-scan` the `below_range_packets` one, `below-range-review` / `below-range-record` the review lane's doors | `analyze`, `below-range`, `below-range-record`, `below-range-review`, `below-range-scan`, `calibrate-rule-pack`, `cluster-state-diff`, `document`, `enrich`, `export`, `find`, `manifest-sbom`, `package`, `sbom`, `sweep`, `symbols` |
 | `isolation` | Tenant-isolation review | `repos` |
 | `ledger` | Ledger audit (traust-core) and the doc-variance register | `audit`, `doc-variance` |
 | `metrics` | Metrics & spend | `attribute-spend`, `collect-spend`, `lane-costs` |
-| `portfolio` | The portfolio on traust-core: inventory discovery and routing-event intake, `observe` (the `repo_state` materializer), the checkout mirror-cache materializers, add-inputs' and inventory-repositories' doors, the owner/contact export, SBOM reads (`dependencies`, `dependents`, `ships-module`); `liveness` refuses until plan 15's decision 3 and `release-passthrough` refuses until a release feed exists (NEED(release-passthrough)) | `checkout-refresh`, `dependencies`, `dependents`, `event-intake`, `event-validate`, `file`, `import-owners`, `import-release`, `inventory-discover`, `inventory-export`, `liveness`, `mirror-evict`, `observe`, `onboard`, `owner-hints`, `plan`, `population`, `release-changes`, `release-passthrough`, `ships-module` |
+| `portfolio` | Core inventory, observation, owner/contact export, SBOM reads and recorded availability; `release-passthrough` still requires a release feed (NEED(release-passthrough)) | `checkout-refresh`, `dependencies`, `dependents`, `event-intake`, `event-validate`, `file`, `import-owners`, `import-release`, `inventory-discover`, `inventory-export`, `liveness`, `mirror-evict`, `observe`, `onboard`, `owner-hints`, `plan`, `population`, `release-changes`, `release-passthrough`, `ships-module` |
 | `pqc` | The pqc-readiness skill's doors on traust-core; native single-commit prescan, ranked sweep worklist and bounded refresh through Core's registered pqc-scan provider | `blockers`, `check`, `prepare`, `prescan`, `record`, `summary`, `sweep`, `vendor-claims`, `worklist` |
 | `products` | corpus-intake's doors on traust-core: products and their corpus ownership | `add`, `list`, `update` |
 | `registry` | Model/product registry and the recorded product map | `models`, `product-map`, `products` |
 | `remediation` | The remediation loop's doors on traust-core (remediate-finding, patch, property-test, fleet-fix, verify-remediation) | `assemble`, `candidates`, `fleet-approve`, `fleet-claim`, `fleet-record`, `fleet-submit`, `fleet-targets`, `fork`, `mutation-evidence`, `next`, `open`, `prepare`, `progress`, `property-evidence`, `record`, `verifications`, `verify-differential`, `verify-prepare`, `verify-record`, `verify-sweep`, `work-items` |
-| `repo` | A commit's files through core's checkout service (the mirror cache): prints the workspace path, for skills and hand runs | `checkout` |
-| `reporting` | Report validation, rendering & recording | `lint`, `rate-threats`, `record`, `render`, `sarif`, `validate` |
+| `repo` | A commit's files through core's checkout service (the mirror cache): prints the workspace path and releases shared/managed checkouts, for skills and hand runs | `checkout`, `release` |
+| `reporting` | Report validation, rendering & recording | `lint`, `rate-cvss`, `rate-threats`, `record`, `render`, `sarif`, `validate` |
 | `session` | Headless skill sessions and artifact-only task preparation/recording | `prepare`, `record`, `run` |
 | `tools` | One door over traust-core's tool registry: each registered tool's readiness, version and database; one tool over a checkout, SBOM, image or symbols, its typed result as JSON | `list`, `run` |
 | `triage` | The triage skill's doors on traust-core | `check`, `intake`, `prepare`, `record`, `render` |
-| `sweep` | Class-generalization sweep; detection-quality reports (`cve-replay` refuses until plan 15's decision 2); recall-benchmark answer key | `benchmark`, `benchmark-targets`, `bootstrap-benchmark`, `build-canaries`, `cards`, `collect`, `compliance-precision`, `critical-misses`, `cve-replay`, `draft`, `emit`, `mine`, `propose-rule`, `regression-drafts`, `rule-lane`, `score-benchmark`, `screen-injection`, `sweep`, `verify-draft` |
+| `sweep` | Class-generalization sweep, detection-quality reports, human-gated CVE replay and recall-benchmark answer keys | `benchmark`, `benchmark-targets`, `bootstrap-benchmark`, `build-canaries`, `cards`, `check-rules`, `collect`, `compliance-precision`, `critical-misses`, `cve-replay`, `draft`, `emit`, `intake-rules`, `mine`, `propose-rule`, `regression-drafts`, `rule-lane`, `score-benchmark`, `screen-injection`, `sweep`, `verify-draft` |
 | `util` | Utility commands | `elf`, `redact`, `safe-exec` |
 | `validation` | Core-backed machine validation evidence | `prepare`, `plan`, `record` |
 
@@ -158,13 +158,15 @@ recording for the supported kinds above; it does not stamp the report file.
 An empty report can legitimately prepare no items, and an empty batch is not
 proof that the repository is clean. A re-audit finding that names an already
 recorded finding under another identity is held for a person's rebaseline review.
-Plan 15's decision 5 may change whether `secure_code` recording admits findings.
 
-`reporting record` and `cloud-config record` take `--run-id <order-uuid>` (default:
-`$TRAUST_RUN_ID`, which `traust session run` sets for the agent it starts, along with
-`$TRAUST_CONFIG_HOME` when the session was given `--config-home`). The assessment is then that
-leased order's result: core refuses an order that isn't leased, whose lease expired, or whose
-scope is another repository or none. An ordered `secure-code-audit`, `vuln-scan` or
+`reporting record` and `cloud-config record` accept `--run-id <order-uuid>`
+(default: `$TRAUST_RUN_ID` inside a scheduled session). Bound writes also require
+`--lease-generation <integer>` from the **original claim** and the claiming machine's
+credential. `traust session run` passes the literal generation to the recording skill;
+the skill passes it to the record command. There is no attempt environment variable.
+Standalone writers omit both order and generation. Core refuses stale attempts (including
+after the same worker reclaims an order), expired leases and other repositories.
+An ordered `secure-code-audit`, `vuln-scan` or
 `cloud-config-audit` session succeeds only if this attempt recorded an assessment of the
 skill's kind for its order (an earlier attempt's doesn't count); otherwise it fails with
 `session-output-invalid`, so a session that never recorded can't pass as done. `written`
@@ -175,6 +177,10 @@ After admission, `traust findings find <report.json> --label <report-local-id>
 --repo-url <audited-source-https-url>` is an optional scoped diagnostic. Exit 0 with
 `finding_id: null` means no match, not an identity/admission receipt. Do not revive
 stamping or invent a canonical-audit intake command to hide that gap.
+
+### Component PURL audits
+
+`traust assessments prepare` and `traust session run` accept component PURL targets pinned to a 40- or 64-char hex `--sha` (plus optional `--release-ref`, `--module-path` including `"."` for root-published packages, and `--provenance-json <path>` for an independently authenticated provenance envelope verified by Core's configured `ProvenanceVerifier`). `traust reporting record` accepts 40- or 64-char hex `--sha` and verifies `--purl` against `metadata.target.purl`. It records on the tag the document states: a component target's `release_ref` (the tag ref `prepare` registered), else `metadata.ref` when `metadata.ref_kind` is `tag`. A stated tag is never recorded as a bare commit; `--branch` alongside a stated tag, or a document naming two different tags, is refused before anything is written. An ordered `traust session run` takes a scoped order's component target from the order's run manifest (the engine substitutes no target fields into the pack command); a command-line `--purl`, `--sha` or `--repo` must agree with it, and a whole-repository order takes no `--purl`. `traust repo release` releases a `--keep` workspace when given the same `--keep` globs (the forge archive served it); `--checkout` on `assessments prepare` requires `--purl`.
 
 ### Shareable-output redaction
 
@@ -189,6 +195,76 @@ convert uninspectable deliverables and rerun the gate; there is no binary fallba
 
 ### Detection-quality operations
 
+**Creating or supplying rules? Start with [Custom Opengrep rules](custom-opengrep-rules.md)**
+for copy/paste rules, paired fixtures, mandatory admission and activation.
+
+Portfolio/ledger mining is retained. Adopter-authored packs are an additional rule source;
+they do not replace mining, regression-draft authoring or scheduled rule-lane runs.
+
+- `traust sweep mine [--pack <name>] [--out <file>]` mines Core's recorded,
+  disposition-confirmed findings for rule coverage gaps, authoring candidates and per-rule
+  precision. Graph/database pre-queries help scope work, not replace the corpus of record.
+- `traust sweep regression-drafts` stages before/after fix evidence for rule authoring;
+  `traust sweep rule-lane` retains the existing mining/sweep workflow.
+
+- `python3 -m traust.cli sweep intake-rules <source>... --into <NEW_DEST>` admits
+  complete mined or adopter packs without activation or a database. Sources are
+  local files/directories with fixtures or pinned HTTPS Git sources. Private stable
+  staging preserves the checked bytes; native `opengrep validate` and
+  `opengrep test --json --strict` must provide exact matches and complete positive
+  and negative receipts for every rule before publishing. Existing destinations
+  are never overwritten; refused packs create no accepted destination. JSON
+  includes `admitted`, `applied`, `refused` and `quality_checks`, with `destination`
+  only on success. Exit 0 means published, 1 refused, 2 typed error.
+  `--timeout` caps both each native process and the shared native-quality time
+  budget for admission; an internal call limit also bounds rule isolation.
+- `traust sweep check-rules <path>` is an optional local diagnostic using the same
+  native checker; it does not publish or replace pre-write intake. Neither CI nor
+  first-scan validation replaces admission. Review semantics and calibrate before
+  explicit activation.
+- `traust adapters opengrep <checkout> --add-rules <source>` is repeatable and
+  preserves the default pack and enabled supplements. Sources are local rule files
+  or directories with fixtures, or HTTPS Git sources pinned to a commit SHA.
+  Set `locations.opengrep_adopter_rules` to an admitted, reviewed local directory
+  for both default Opengrep facts scans and registered Opengrep scanner/audit artifacts.
+  `--rules` is an exclusive replacement and cannot be combined
+  with `--add-rules`. Read `outcome`, `errors` and `additive_rules` in the facts
+  report: language-inapplicable rules appear in `additive_rules.skipped`, not
+  `refused`, and do not alone degrade the report. Actual refusals, engine errors
+  or native skipped rules mark it degraded. Target parse/timeout warnings retain
+  healthy matches and remain visible in `errors`. Exit 0 means the report was
+  written, not that all optional coverage was available.
+  Registered artifact generation instead raises a typed scanner failure on refused
+  configured adopter rules or incomplete required coverage, matching enabled
+  supplements' fail-closed policy; language-inapplicable skips remain normal.
+- `traust sweep propose-rule --rule <rule.yaml> --example <example.py> --shape "<shape>" --checkout <dir>`
+  stages a proposal only after static checks, mandatory native validation/tests,
+  exact fixture matches and checkout hit limits pass. Engine-error partial scans
+  or unknown coverage refuse admission, never count as clean scans. An admitted
+  draft is not a promoted rule or a finding verdict.
+  Use meaningful vulnerable and equivalent safe/guarded/fixed examples; human
+  semantic review and recorded-scan calibration remain necessary.
+  Fixtures must test the trust and coverage of a guard, not merely the presence of a
+  validator call: attacker-supplied allowed-host sets do not make redirects safe, and
+  protecting only one actuator endpoint does not protect an anonymous fallback.
+  The shipped redirect rule trusts direct literal host policies and Django's validated
+  current-host expression; other computed policies remain candidates for review.
+  Actuator checks distinguish narrower protection from an earlier whole-scope decision.
+  A literal `/actuator/**` guard is not whole-scope proof for an endpoint-selected chain:
+  `management.endpoints.web.base-path` may relocate endpoints (for example, to `/manage`).
+  Endpoint-aware `EndpointRequest.toAnyEndpoint()` or universal `/**` guards remain supported.
+  Adopters reuse `overrides.rule_pack_allowlist`: each enabled pack selects
+  explicit unique rule IDs and uses either a local rule directory relative to
+  the allowlist file (with paired native fixtures), or an HTTPS Git source
+  pinned to a 40-hex commit SHA with the existing `rules/` subtree convention.
+  Enabled supplements must pass the same full-pack gate; unreachable or invalid
+  sources fail rather than silently skip. There is no validation bypass.
+  Before upgrading an existing enabled supplement, follow the
+  [upgrade procedure](../packs/security/detection/opengrep-rules/README.md#upgrading-enabled-supplements);
+  changing the shipped example does not change installed adopter configuration.
+  Deployments with private harness/configuration overlays must stage the matching runtime,
+  harness and allowlist as one release. A private copy still promising skip-with-warning
+  must be migrated before activation; updating the public template does not update it.
 - `traust sweep bootstrap-benchmark --out candidates.yaml [--limit 100]` harvests
   confirmed fixes as **unadmitted** answer-key candidates with fix evidence and a stable
   held-out split. Human review precedes `benchmark-targets candidates.yaml`.
@@ -243,8 +319,13 @@ convert uninspectable deliverables and rerun the gate; there is no binary fallba
   publishes the structured `{window, misses}` ViewModel and the same human renders.
   This is a global recorded-data window, not a historical `--as-of` reconstruction or
   proof of clean coverage; unsupported scope filters are refused.
-- `traust sweep cve-replay monitor|candidates|trends|oracle` refuses: "CVE replay needs a
-  traust-core decision (plan 15, decision 2)". It never reads a fallback.
+- `traust sweep cve-replay monitor [--since ISO_WITH_ZONE]` queries the Core advisory owner
+  for recorded audited commits. Failed/malformed queries advance no audit watermark.
+  `candidates` exports the retained human-review queue; `trends` includes only
+  presence-confirmed misses. `oracle ASSESSMENT_UUID ADVISORY_ID
+  [--present-at-audit true|false|unknown] [--evidence TEXT]` checks the original audit.
+  Both true/false adjudications require authenticated verified-human identity and evidence;
+  unknown is never a confirmed miss. Nothing automatically enters benchmark truth.
 - `traust sweep emit --rule <rule> --sweeps-root <dir>` exports the cached candidate and
   summary payload too; `--force` recomputes rather than being required to export elsewhere.
 - `traust sweep benchmark check-trigger --since <ref>` resolves its checkout from explicit
@@ -328,7 +409,7 @@ It requires recorded packets, OSV API access, a model registry and Claude Code s
 restricted mode and runner-owned permission hooks (verified with 2.1.312).
 
 ```bash
-traust session run --skill dependency-watch --mode below-range --repo https://github.com/example/app --run-id <order-uuid> --worker <claiming-worker>
+traust session run --skill dependency-watch --mode below-range --repo https://github.com/example/app --run-id <order-uuid> --worker <claiming-worker> --lease-generation <generation-from-claim>
 ```
 
 The runner launches from the harness directory. The session reads `task.json`, staged
@@ -348,16 +429,18 @@ traust session record --task /tmp/review-task
 ```
 
 A manual task has a null run ID; its review remains unattributed and its audit entry is
-printed. For an ordered interactive task, give `--run-id` and `--worker` during preparation,
-then the same `--worker` during recording. Missing/invalid output fails with
+printed. For an ordered interactive task, give `--run-id`, `--worker` and the original
+`--lease-generation` during preparation, then the same `--worker` during recording.
+The staged task is bound to that attempt: reclaim requires a newly prepared task,
+not relabeling old output. Missing/invalid output fails with
 `session-output-invalid`; an executor failure retains measured usage and fails with
 `runner-crashed`. Other skill/mode pairs retain their existing command behavior.
 
 ### Static configuration and placement diagnostics
 
-`traust adapters config-matrix <checkout> [--out F]` retains judged defaults first, up to
-traust-core's default cap, and records omitted rows as coverage gaps. `--max-triples` is
-refused: core's config-matrix provider takes no cap yet. Its JSON includes
+`traust adapters config-matrix <checkout> [--out F] [--max-triples N]` retains judged
+defaults first, up to Core's default cap or the requested nonnegative integer.
+Omitted triples are explicit coverage gaps, including a zero cap. Its JSON includes
 the checkout name, generation time, harness version, YAML-parser availability and
 statistics over the emitted triples. Credential literals remain redacted in every
 tier and in sink expressions; a row limit never means complete coverage.
@@ -912,8 +995,12 @@ assessment/finding/artifact services before recording.
 }
 ```
 
-Use the real run UUID/time, retained for replay; this command never invents a run,
-plan, timestamp, human actor or auto-accept flag. `ValidationArtifact.parse`
+Use the real run UUID/time, retained for replay. When recording for an order,
+the provenance `run_id` must identify that order. Pass its original
+`--lease-generation N` separately and supply `--run-id <order-uuid>` if outside
+the scheduled session. Neither the event time nor reading the current lease can
+authorize old evidence. The command never invents a run, plan, timestamp, human
+actor or auto-accept flag. `ValidationArtifact.parse`
 validates the exact input bytes; `Context.services().validation.record` owns
 assessment/artifact persistence, identity, soundness and machine decisions/review.
 The JSON receipt includes assessment/artifact/evidence IDs and per-finding
@@ -973,10 +1060,29 @@ their exact contract schema.
 
 ## Claim correction
 
-`traust findings correction-request`, `traust findings rebaseline` and `traust findings claim`
-keep their arguments but refuse with "Claim correction needs a traust-core decision (plan 15,
-decision 1)": traust-core has no claim-correction door until that decision. They never apply,
-store or read a corrected claim.
+`traust findings correction-request REPORT --finding FINDING_UUID --assessment SOURCE_UUID
+--label LABEL --ticket TICKET --rationale TEXT` retains the exact proposal and queues review.
+The source must actually have reported that finding; identity comes from authenticated login.
+
+`traust findings rebaseline REVIEW_UUID --ticket TICKET --rationale TEXT
+[--approver IDENTITY ...]` accepts the retained proposal, not a replacement local file.
+It requires a verified human with Core's restate role and any configured independent
+approvals. Changed bases/occurrences, wrong tickets, collisions and superseded reviews refuse.
+Acceptance does not rewrite original occurrences, reported severity, validity or resolution.
+
+`traust findings claim FINDING_UUID [--as-of ISO_TIMESTAMP]` reads the accepted corrected
+claim, including its description, locations and CWE/category metadata. History remains append-only.
+
+## Spend and repository availability
+
+`traust registry models spend --skill SKILL --model MODEL [--repo REFERENCE] [--loc N]
+[--batch ID] [--note TEXT]` retains supplied attribution with the priced event.
+Exact registered repository URLs/UUIDs attribute canonically; other labels remain text
+and emit an explicit unresolved-identity warning without losing cost.
+
+`traust portfolio liveness` reads Core's recorded availability without probing the network.
+Unqueried or inaccessible repositories remain unknown; failed probes never fabricate a commit
+or erase the last successful observation. Status durations use retained transition history.
 
 ## Container cumulative view and rating diagnostics
 

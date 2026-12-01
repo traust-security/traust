@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import uuid
@@ -47,7 +48,15 @@ from traust_core.v1.models.vocabulary import (
     SourceType,
 )
 
-from traust.cli._doors import add_branch_arg, answer, parser, register_commit, run
+from traust.cli._doors import (
+    add_branch_arg,
+    add_materializer_lease_args,
+    answer,
+    materialize_repository,
+    parser,
+    register_commit,
+    run,
+)
 from traust.context import load
 from traust.ops.materializers import MANUAL, BelowRangePacketsMaterializer, ManifestSbomMaterializer
 from traust.paths import HARNESS_ROOT
@@ -474,12 +483,11 @@ def manifest_sbom(argv: list[str] | None = None) -> int:
         "outcome is the exit code.",
     )
     ap.add_argument("--repo", required=True, help="https URL of an inventory repository")
-    ap.add_argument("--run-id", default=MANUAL, help="the run order this SBOM is for")
+    add_materializer_lease_args(ap)
     args = ap.parse_args(argv)
     core = _core(args.config_home)
     materializer = ManifestSbomMaterializer(core.services(), core.config.forge_hosts)
-    request = AssetRequest(asset=materializer.asset, run_id=args.run_id, partition=args.repo)
-    return answer(materializer.materialize(request))
+    return materialize_repository(args, materializer)
 
 
 def below_range_scan(argv: list[str] | None = None) -> int:
@@ -552,8 +560,10 @@ def below_range_record(argv: list[str] | None = None) -> int:
 
 
 def harness_version() -> str:
-    """`<VERSION>-<short sha>` of this harness, as the impact artifact records it."""
-    version = (HARNESS_ROOT / "VERSION").read_text().strip()
+    """`<version>-<short sha>` of this harness, as the impact artifact records it."""
+    pyproject = (HARNESS_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject)
+    version = m.group(1) if m else "0.1.0"
     sha = subprocess.run(
         ["git", "-C", str(HARNESS_ROOT), "rev-parse", "--short", "HEAD"],
         capture_output=True,

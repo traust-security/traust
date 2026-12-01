@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 from traust_core.v1.context import config_path, optional_config_path, schema_dir, schema_path
-from traust_core.v1.errors import DeploymentConfigMissing
+from traust_core.v1.errors import ConfigError, DeploymentConfigMissing
 
 _PKG_ROOT = Path(__file__).resolve().parent
 # A wheel install (the runtime image) has no checkout around the package: the image copies the
@@ -31,13 +31,52 @@ GITLEAKS_CONFIG = SECURITY_PACK_DIR / "detection" / "gitleaks-rules" / "gitleaks
 
 __all__ = [
     "DeploymentConfigMissing",
+    "HarnessPayloadMissing",
     "config_path",
     "optional_config_path",
+    "require_harness_payload",
     "schema_path",
 ]
 
 #: The file that makes a directory a skill (Agent Skills spec).
 SKILL_MD = "SKILL.md"
+
+
+class HarnessPayloadMissing(ConfigError):
+    """The harness payload (``harnessing/``, ``packs/``) is not where traust looks for it.
+
+    A wheel install carries the package only: the payload sits elsewhere and ``HARNESS_ROOT``
+    names it (the runtime image sets ``HARNESS_ROOT=/harness``). Without it, every skill lookup
+    would come back empty and fail far from the cause."""
+
+
+def require_harness_payload(
+    *, files: tuple[Path, ...] = (), dirs: tuple[Path, ...] = (), skills: tuple[str, ...] = ()
+) -> Path:
+    """``HARNESSING_DIR``, or :class:`HarnessPayloadMissing` naming what is missing.
+
+    The payload is what the runtime image copies under ``HARNESS_ROOT``: ``harnessing/`` with
+    its skills and ``packs/`` with the security pack. A tree with no skill (by the same rule
+    :func:`skill_dirs` enumerates with) is refused, so no gate passes over zero skills; a caller
+    that reads particular payload files, directories or skills at startup names them in
+    ``files``, ``dirs`` and ``skills`` (each checked as that kind), so a partial or malformed
+    tree fails here rather than at the first read."""
+    found = _enumerate_skills(HARNESSING_DIR)
+    names = {d.name for d in found}
+    missing = [f"{HARNESSING_DIR} with at least one skill"] if not found else []
+    if not SECURITY_PACK_DIR.is_dir():
+        missing.append(str(SECURITY_PACK_DIR))
+    missing += [f"the {name} skill" for name in skills if found and name not in names]
+    missing += [f"{f} (a file)" for f in files if not f.is_file()]
+    missing += [f"{d} (a directory)" for d in dirs if not d.is_dir()]
+    if missing:
+        raise HarnessPayloadMissing(
+            f"no harness payload at {HARNESS_ROOT}: missing {', '.join(missing)}. "
+            "Installed as a wheel, traust needs HARNESS_ROOT set to the directory that holds "
+            "harnessing/ and packs/ (the runtime image sets HARNESS_ROOT=/harness); "
+            "or run traust from its checkout (uv sync)."
+        )
+    return HARNESSING_DIR
 
 
 def skill_dirs(repo: Path | None = None) -> list[Path]:
@@ -58,12 +97,25 @@ def skill_dirs(repo: Path | None = None) -> list[Path]:
     as a skill of its own.
 
     ``repo`` is a harness checkout root, so a gate can pass its own and
-    resolve against a test fixture tree; it defaults to this checkout.
+    resolve against a test fixture tree; it defaults to this checkout (or ``HARNESS_ROOT``),
+    and a missing default payload raises :class:`HarnessPayloadMissing`.
     Order is by ``name``, not by path: names are unique (rule A6), so it is
     a total order, and gate output does not reshuffle when the stage
     directories land.
     """
-    root = (repo / "harnessing") if repo is not None else HARNESSING_DIR
+    # The harness's own tree (the default, or a gate passing HARNESS_ROOT) must exist: an empty
+    # enumeration there would let every gate pass over zero skills. A fixture tree may be empty.
+    if repo is None:
+        root = require_harness_payload()
+    else:
+        root = repo / "harnessing"
+        if repo.resolve() == HARNESS_ROOT.resolve():
+            require_harness_payload()
+    return _enumerate_skills(root)
+
+
+def _enumerate_skills(root: Path) -> list[Path]:
+    """The skills under ``root`` at the two depths a skill may sit, by name; no payload guard."""
     if not root.is_dir():
         return []
     found: list[Path] = []

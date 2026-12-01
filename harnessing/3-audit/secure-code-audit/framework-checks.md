@@ -33,27 +33,37 @@ These checks are Traust's own wording. Standards are cited by ID only.
 | axum and actix-web | Rust code uses `axum::` or `actix_web::`, or `traust adapters route-guards` reports `axum` or `actix-web` rows |
 | tonic | Rust code uses `tonic::` and builds a `Server`, or `traust adapters grpc-guards` reports `tonic` services |
 | Rails and Sinatra | the tree has `<app>/config/routes.rb`, Ruby code requires `sinatra` or subclasses `Sinatra::Base`, or `traust adapters route-guards` reports `rails` or `sinatra` rows |
+| Django, DRF and Flask: route ownership | `traust adapters route-guards` reports `django-drf` or `flask` rows. This section covers route ownership only |
+| Go: route ownership | `traust adapters route-guards` reports `go-http` rows (net/http, gorilla/mux, chi, gin, echo, fiber, PocketBase). This section covers route ownership only |
 
 A checkout can select several. Record which sections ran (see Recording).
-Route-guards rows from a family no section covers (for example `go-http`,
-`django-drf`, `flask`) go in `coverage_gaps` with tool `framework-checks`,
-so they are not mistaken for reviewed.
+Route-guards rows from a family no section covers go in `coverage_gaps` with
+tool `framework-checks`, so they are not mistaken for reviewed. Django, DRF
+and Flask have an ownership section only: review their rows' ownership
+under DF.1, and record the rest of those frameworks' review (authentication,
+authorization beyond ownership, CSRF, mass assignment, debug settings) as a
+`framework-checks` coverage gap. Go likewise: review `go-http` rows'
+ownership under GO.1 and record the rest of a Go web review as a
+`framework-checks` coverage gap.
 
 ## Route ownership (CWE-639)
 
 `traust adapters route-guards` classifies each authenticated route with an
-object id in its path (Spring, JAX-RS, FastAPI, Express and Rails today) in
-the row's `ownership`, with the spans it read in `ownership_evidence`
+object id in its path (Spring, JAX-RS, FastAPI, Express, Rails, axum,
+actix-web, Django/DRF, Flask, aiohttp and Go today) in the row's `ownership`, with the spans it read in `ownership_evidence`
 (`lookup`, `caller`, `check`, `hop`, `record_type`, `owner_field`). The
 values are `scoped`, `checked`, `caller-blind`, `unchecked`, `none`,
 `unknown` and `n/a`. Rows marked `caller-blind` (the handler never sees the
 caller) or `unchecked` (it sees the caller but loads an owner-bearing
 record without tying it to the caller) are judged, so they set
 `judgement_required`. Read them first for the ownership checks below (FA.4,
-EX.4, JV.5, RW.4, RL.3). `unknown` means the reader couldn't follow the
+EX.4, JV.5, RW.4, RL.3, DF.1, GO.1). `unknown` means the reader couldn't follow the
 handler: review it by hand. Protection is credited only from an allow-list
 of exact shapes, so a `scoped` or `checked` row is still a claim: spot-check
-one per controller or router. A framework or handler the reader doesn't
+one per controller or router. The axum/actix-web, Django/DRF, Flask,
+aiohttp and Go readers never credit protection: their rows are only judged or `unknown`, so
+an `unknown` row there includes reads the code does tie to the caller, and a
+judged row includes ones it checks by hand after the read. Read each. A framework or handler the reader doesn't
 classify is a `<family> ownership` coverage gap naming its routes, never a
 blank: review those routes' ownership by hand and record the gap.
 
@@ -65,6 +75,34 @@ parameters, `req.query` or `req.body`, `@RequestParam` / `@QueryParam`, Rails
 handlers and answer the same check for each. List any you didn't review in
 `coverage_gaps`. These are facts, not findings: only a confirmed row becomes
 a finding.
+
+## Django, DRF and Flask: route ownership
+
+`traust adapters route-guards` reads Django URLconfs, DRF routers and
+viewsets, and Flask blueprints, class views and flask-restful resources,
+with each route's guards and, for authenticated id routes, its `ownership`.
+This section covers route ownership only. The rest of a Django or Flask
+review is a `framework-checks` coverage gap until a full section lands (see
+[Selecting sections](#selecting-sections)).
+
+| ID | Check | CWE | Requirement | Evidence |
+|---|---|---|---|---|
+| DF.1 | Does a route that takes an object ID (a URLconf or router path converter, `<int:id>` in a Flask route, `self.kwargs`, `request.view_args`) check that the caller may act on that object, and is the ownership or tenant filter taken from the authenticated principal (`request.user`, flask-login's `current_user`, flask-jwt-extended's identity) rather than a value the caller sets? A DRF object permission (`has_object_permission`) counts only where `get_object()` runs it. | CWE-639 | ASVS V8.2 | the route-guards rows' `ownership` ([Route ownership](#route-ownership-cwe-639); these readers judge but never credit), `caller-blind` and `unchecked` first, then `unknown`; then the ORM read (`get_object_or_404`, `Model.query.get_or_404`, `db.session.get`, a viewset's `get_queryset`) and the filter on it, `file:line` |
+
+## Go: route ownership
+
+`traust adapters route-guards` reads Go routes registered on net/http
+(`http.HandleFunc`, `mux.HandleFunc("GET /x/{id}", ..)`), gorilla/mux, chi,
+gin, echo, fiber and PocketBase routers, through their groups, mounts and the
+places they are served, with each route's guards (credited only where they
+surely run first) and, for authenticated id routes, its `ownership`. This
+section covers route ownership only. The rest of a Go web review is a
+`framework-checks` coverage gap until a full section lands (see
+[Selecting sections](#selecting-sections)).
+
+| ID | Check | CWE | Requirement | Evidence |
+|---|---|---|---|---|
+| GO.1 | Does a route that takes an object ID (`r.PathValue`, `chi.URLParam`, `mux.Vars`, `c.Param`, `c.Params`) check that the caller may act on that object, and is the ownership or tenant filter taken from the authenticated principal (a context value the auth middleware set, JWT claims, the session) rather than a value the caller sets (a query parameter, a header, the body)? | CWE-639 | ASVS V8.2 | the route-guards rows' `ownership` ([Route ownership](#route-ownership-cwe-639); this reader judges but never credits), `caller-blind` and `unchecked` first, then `unknown`; then the read (a gorm, sqlx or database/sql query, a repository or service call, an in-memory map) and the filter on it, `file:line`. A guard is credited only where it surely runs before the route, so an unguarded row there is judged too |
 
 ## Kubernetes operators
 
@@ -166,7 +204,7 @@ the Python facts with `python3 -m traust.cli adapters opengrep <local-path>
 | FA.1 | Does every route that changes state or returns non-public data require authentication, through a dependency, a router or app dependency, a middleware that refuses unauthenticated requests, or a reverse proxy, ingress or sidecar in front of the app (nginx `auth_basic`, oauth-proxy, kube-rbac-proxy)? When it is the proxy, cite it and check whether the app's port can be reached around it (bind address, Service type, NetworkPolicy). | CWE-306 | ASVS V6.3 | each guard family confirmed to reject (see above), then the route-guards rows; for a proxy, its configuration and the deployment manifests |
 | FA.2 | Does an auth or authorization dependency fail open: any `fastapi.security` scheme with `auto_error=False` (`OAuth2PasswordBearer`, `HTTPBearer`, `APIKeyHeader`, `APIKeyCookie`, `APIKeyQuery`) and no later check, a token-decode error caught and turned into an anonymous user, or a fallback to the widest scope or tenant instead of raising? | CWE-287 | ASVS V6.3 | the dependency named in the rows' `guards` / `scope_guards`, read to its error branches |
 | FA.3 | Are admin and write routes restricted beyond "authenticated": `Security(..., scopes=[...])` with `SecurityScopes` actually checked, or a role check in the dependency? If FA.1 found no authentication, record FA.3 as covered by that finding. | CWE-862 | ASVS V8.3 | rows whose `guards` lack the role or scope family their siblings carry (`guard_family_gaps`; an empty list means nothing when no role family exists); the scope check in the dependency; *judgement* |
-| FA.4 | Does a route that takes an object ID (path or query) check that the caller may act on that object, rather than only that the caller is logged in, and is that ownership or tenant filter taken from the authenticated principal rather than from a header, query or body value the caller sets? | CWE-639 | ASVS V8.2 | the route-guards rows' `ownership` ([Route ownership](#route-ownership-cwe-639)), `caller-blind` and `unchecked` first, then the handler's lookup and the filter on it, and where the filter's value comes from, `file:line`; aiohttp routes are an ownership coverage gap |
+| FA.4 | Does a route that takes an object ID (path or query) check that the caller may act on that object, rather than only that the caller is logged in, and is that ownership or tenant filter taken from the authenticated principal rather than from a header, query or body value the caller sets? | CWE-639 | ASVS V8.2 | the route-guards rows' `ownership` ([Route ownership](#route-ownership-cwe-639)), `caller-blind` and `unchecked` first, then the handler's lookup and the filter on it, and where the filter's value comes from, `file:line`. aiohttp's reader judges but never credits, so its `unknown` rows are read too: they include reads tied to the caller, Postgres row-level security and ownership middleware |
 | FA.5 | Can a route be reached without the guards its siblings get: a router included a second time without `dependencies=`, or a sub-application under `app.mount(...)` (mounted apps don't inherit FastAPI dependencies, only ASGI middleware)? | CWE-288 | ASVS V6.3 | the route-guards rows for the same handler under two patterns; the `mount` call and what the mounted app enforces itself |
 | FA.6 | Do request bodies bind to models that let the caller set fields they shouldn't (`model_config = ConfigDict(extra="allow")`, an `owner_id`, `role` or `is_admin` field on a create or update model), or skip models entirely (`await request.json()`, `dict` / `Any` parameters)? | CWE-915 | ASVS V15.3 | the request models and the handler's write call |
 | FA.7 | Do responses return ORM objects or dicts with fields the caller shouldn't see (password hashes, tokens, internal IDs) because the route has no `response_model` or returns a broader one? | CWE-200 | ASVS V15.3 | the route's `response_model` and what the handler returns |
@@ -315,7 +353,7 @@ a traust-core dependency.
 | RW.1 | Does every route that changes state or returns non-public data require authentication: an auth layer wrapping it, an extractor that rejects, a `wrap` on its scope, or a proxy in front? In axum, a route added after the auth layer, or a router merged after it, isn't wrapped. | CWE-306 | ASVS V6.3 | the route-guards rows, `judgement_required` and asymmetry rows first |
 | RW.2 | Does each guard-named extractor reject a missing or bad credential (its `FromRequestParts` / `FromRequest` returns a rejection), rather than defaulting to an anonymous user? An `Option<AuthUser>` parameter makes it optional. | CWE-287 | ASVS V6.3 | the extractor's implementation, `file:line` |
 | RW.3 | Are admin and write routes authorized beyond "authenticated" (a role or permission check, `#[protect]`, a claim check in the handler)? | CWE-862 | ASVS V8.3 | the check, `file:line`; *judgement* |
-| RW.4 | Does a route that takes an object ID (`Path<Id>`, `web::Path`) check that the caller may act on that object? | CWE-639 | ASVS V8.2 | the `axum ownership` / `actix-web ownership` coverage gap's routes (no ownership reader yet, [Route ownership](#route-ownership-cwe-639)), then the lookup and the ownership or tenant filter on it |
+| RW.4 | Does a route that takes an object ID (`Path<Id>`, `web::Path`) check that the caller may act on that object? | CWE-639 | ASVS V8.2 | the route-guards rows' `ownership` ([Route ownership](#route-ownership-cwe-639); this reader judges but never credits), `caller-blind` and `unchecked` first, then the `unknown` rows, then the lookup and the ownership or tenant filter on it |
 | RW.5 | Is SQL built from request input with `format!` or concatenation (`sqlx::query(&format!(…))`, diesel `sql_query`) instead of bound parameters or the query macros? | CWE-89 | ASVS V1.2 | the query construction |
 | RW.6 | Does request input reach a process (`Command::new` with request-derived arguments, or `sh -c` with a built string)? | CWE-78 | ASVS V1.2 | a traced flow to the `Command` |
 | RW.7 | Does a request value become part of a filesystem path (`PathBuf::join` with `Path<String>`, `NamedFile::open`, `ServeDir` over a directory that holds more than public assets)? | CWE-22 | ASVS V5.3 | a traced flow to the file call |

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import tempfile
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -13,15 +13,31 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from traust_core.v1.context import Services
-from traust_core.v1.errors import ConfigError, NotFoundError, ServiceError, ValidationError
+from traust_core.v1.errors import (
+    ConfigError,
+    ConflictError,
+    ForbiddenError,
+    IntegrityError,
+    NotFoundError,
+    RepositoryError,
+    ServiceError,
+    TraustError,
+    ValidationError,
+)
 from traust_core.v1.models.below_range import BelowRangeStatus
 from traust_core.v1.models.dependencies import FeedName
+from traust_core.v1.models.feed_documents import AdvisoryCvssNotBuilt, AdvisoryDocumentsRefresh
 from traust_core.v1.models.insight import RenderedView, ViewFilter, ViewName
 from traust_core.v1.models.inventory import LinesReport
 from traust_core.v1.models.observation import ComparisonStatus
-from traust_core.v1.models.operations import AssetRequest, DegradedKey, JobResult, OrderReason
+from traust_core.v1.models.operations import (
+    AssetRequest,
+    DegradedKey,
+    JobResult,
+    OrderReason,
+    WorkerId,
+)
 from traust_core.v1.models.values import GitSha, HttpsRepoUrl
-from traust_core.v1.providers.sources import SourceError
 
 log = logging.getLogger(__name__)
 
@@ -50,10 +66,17 @@ class RepoStateMaterializer:
         self._portfolio = services.portfolio
         self._sync = services.sync
 
-    def materialize(self, request: AssetRequest) -> JobResult:
+    def materialize(
+        self,
+        request: AssetRequest,
+        *,
+        worker: WorkerId | None = None,
+        lease_generation: int | None = None,
+    ) -> JobResult:
         try:
             url = _repo_url(request.partition or "")
-        except ValidationError as e:
+            order_id = _order_id(request.run_id)
+        except (ValidationError, ValueError) as e:
             log.warning("run %s: %s: %s", request.run_id, OrderReason.BAD_REQUEST, e)
             return JobResult.failed(OrderReason.BAD_REQUEST)
         repo = self._portfolio.find_repository(url)
@@ -61,7 +84,12 @@ class RepoStateMaterializer:
             log.warning("run %s: %s: %s", request.run_id, OrderReason.NOT_FOUND, url)
             return JobResult.refused(OrderReason.NOT_FOUND)
         try:
-            facts = self._portfolio.record_forge_facts(repo_url=str(url))
+            facts = self._portfolio.record_forge_facts(
+                repo_url=str(url),
+                run_order_id=order_id,
+                worker=worker,
+                lease_generation=lease_generation,
+            )
             # A deferred comparison means the quota bucket is spent: the line walks draw the
             # same bucket, so they wait for the next tick rather than draining the reserve.
             lines = (
@@ -72,11 +100,19 @@ class RepoStateMaterializer:
         except NotFoundError as e:
             log.warning("run %s: %s: %s", request.run_id, OrderReason.NOT_FOUND, e)
             return JobResult.refused(OrderReason.NOT_FOUND)
-        except SourceError as e:
-            # The forge would not answer the observation itself: a named gap, never a crash.
+        except ConflictError as e:
+            return _lease_conflict(request, e)
+        except ServiceError as e:
+            # The forge would not answer the observation itself: core's source error names the
+            # comparison it couldn't make (a named gap, never a crash). Any other service error
+            # is the source being unavailable.
+            status = getattr(e, "observation_status", None)
+            if not isinstance(status, ComparisonStatus):
+                log.warning("run %s: %s: %s", request.run_id, OrderReason.SOURCE_UNAVAILABLE, e)
+                return JobResult.failed(OrderReason.SOURCE_UNAVAILABLE)
             log.warning("run %s: observation refused: %s", request.run_id, e)
-            return JobResult.partly({e.observation_status.value: 1})
-        except (ConfigError, ValidationError) as e:
+            return JobResult.partly({status.value: 1})
+        except (ConfigError, ForbiddenError, ValidationError) as e:
             log.warning("run %s: %s: %s", request.run_id, OrderReason.BAD_REQUEST, e)
             return JobResult.failed(OrderReason.BAD_REQUEST)
         degraded: dict[str, int] = {} if facts.status in ANSWERED else {facts.status.value: 1}
@@ -87,6 +123,13 @@ class RepoStateMaterializer:
                 lines.unobserved
             )
         return JobResult.succeeded() if not degraded else JobResult.partly(degraded)
+
+
+def _lease_conflict(request: AssetRequest, error: ConflictError) -> JobResult:
+    """Core refused the write because this claim is no longer the order's (a stale or
+    reassigned lease generation): a lost lease, as event_validate reports it, not bad input."""
+    log.warning("run %s: lease conflict: %s: %s", request.run_id, OrderReason.RUNNER_CRASHED, error)
+    return JobResult.failed(OrderReason.RUNNER_CRASHED)
 
 
 class ManifestSbomMaterializer:
@@ -102,10 +145,17 @@ class ManifestSbomMaterializer:
         self._exposure = services.exposure
         self._hosts = tuple(hosts)
 
-    def materialize(self, request: AssetRequest) -> JobResult:
+    def materialize(
+        self,
+        request: AssetRequest,
+        *,
+        worker: WorkerId | None = None,
+        lease_generation: int | None = None,
+    ) -> JobResult:
         try:
             url = HttpsRepoUrl.parse(request.partition or "", self._hosts)
-        except ValidationError as e:
+            order_id = _order_id(request.run_id)
+        except (ValidationError, ValueError) as e:
             log.warning("run %s: %s: %s", request.run_id, OrderReason.BAD_REQUEST, e)
             return JobResult.failed(OrderReason.BAD_REQUEST)
         repo = self._portfolio.find_repository(url)
@@ -125,7 +175,15 @@ class ManifestSbomMaterializer:
             if head.id is None or head.manifest_sbom_id is not None:
                 continue
             try:
-                sbom = self._exposure.record_manifest_sbom(head.id)
+                sbom = self._exposure.record_manifest_sbom(
+                    head.id,
+                    run_order_id=order_id,
+                    worker=worker,
+                    lease_generation=lease_generation,
+                )
+            except ConflictError as e:
+                # The claim is no longer this order's: stop the walk, record nothing more.
+                return _lease_conflict(request, e)
             except ValidationError as e:
                 # One branch's archive is unreadable (an unsafe member, an over-cap tree):
                 # that head degrades, and the walk keeps the repository's other lines.
@@ -134,7 +192,7 @@ class ManifestSbomMaterializer:
                 )
                 bad_archives += 1
                 continue
-            except ConfigError as e:
+            except (ConfigError, ForbiddenError) as e:
                 log.warning("run %s: %s: %s", request.run_id, OrderReason.BAD_REQUEST, e)
                 return JobResult.failed(OrderReason.BAD_REQUEST)
             except ServiceError as e:
@@ -238,8 +296,13 @@ def _order_id(run_id: str) -> UUID | None:
     return None if run_id == MANUAL else UUID(run_id)
 
 
+# The partition that refreshes only the advisory documents (no whole-file feed).
+ADVISORY_DOCUMENTS = "advisory-documents"
+
+
 class FeedsCacheMaterializer:
-    """`feeds_cache`: snapshot every security feed (or the one in ``partition``)."""
+    """`feeds_cache`: snapshot every security feed, then keep every linked advisory's documents
+    (CVE List, NVD, GHSA, Red Hat); ``partition`` narrows it to one feed, or to the documents."""
 
     asset = "feeds_cache"
 
@@ -254,20 +317,60 @@ class FeedsCacheMaterializer:
                 "run %s: %s: run id is not an order id", request.run_id, OrderReason.BAD_REQUEST
             )
             return JobResult.failed(OrderReason.BAD_REQUEST)
+        documents_only = request.partition == ADVISORY_DOCUMENTS
         feeds = None if request.partition is None else [FeedName(request.partition)]
         try:
-            statuses = self._exposure.refresh_feeds(feeds, order)
+            statuses = [] if documents_only else self._exposure.refresh_feeds(feeds, order)
         except ConfigError as e:
             log.warning("run %s: %s: %s", request.run_id, OrderReason.BAD_REQUEST, e)
             return JobResult.failed(OrderReason.BAD_REQUEST)
         failed = [s for s in statuses if s.last_error]
         for status in failed:
             log.warning("run %s feed %s: %s", request.run_id, status.name, status.last_error)
+        degraded = {s.name: 1 for s in failed}
+        if request.partition is None or documents_only:
+            # before the snapshot check: a feed that never snapshotted doesn't stop the documents
+            degraded |= self._documents(request.run_id, order)
         if any(s.fetched_at is None for s in failed):
-            return JobResult.failed(OrderReason.SNAPSHOT_UNAVAILABLE)
-        return JobResult.partly({s.name: 1 for s in failed}).model_copy(
-            update={"reason": OrderReason.SOURCE_UNAVAILABLE if failed else None}
+            # failed, still naming every source that didn't answer (the documents' included)
+            return JobResult.failed(OrderReason.SNAPSHOT_UNAVAILABLE).model_copy(
+                update={"degraded": degraded}
+            )
+        return JobResult.partly(degraded).model_copy(
+            update={"reason": OrderReason.SOURCE_UNAVAILABLE if degraded else None}
         )
+
+    def _documents(self, run_id: str, order: UUID | None) -> dict[str, int]:
+        """The advisory documents' refresh and the CVSS build it ends with. A failed source, or a
+        failed build, counts as `error` (the contracts' degraded-key vocabulary); each is logged."""
+        try:
+            outcomes = self._exposure.refresh_advisory_documents(order)
+        except (
+            AdvisoryCvssNotBuilt
+        ) as e:  # the documents refreshed; ranking them failed on the store
+            cause = type(e.__cause__).__name__ if e.__cause__ is not None else None
+            log.error("run %s advisory documents: %s (cause=%s)", run_id, e, cause)
+            return {DegradedKey.ERROR.value: 1 + self._failed(run_id, e.outcomes)}
+        except ServiceError as e:  # every source asked failed: an outage, still only degraded
+            log.warning("run %s advisory documents: %s", run_id, e)
+            return {DegradedKey.ERROR.value: 1}
+        except (NotFoundError, IntegrityError, RepositoryError) as e:
+            # the store behind the names read failed: the feeds already snapshotted still count
+            cause = type(e.__cause__).__name__ if e.__cause__ is not None else None
+            log.error(
+                "run %s advisory documents error_type=%s operation=%s cause=%s: %s",
+                run_id, type(e).__name__, getattr(e, "operation", None), cause, e,
+            )  # fmt: skip
+            return {DegradedKey.ERROR.value: 1}
+        failed = self._failed(run_id, outcomes)
+        return {DegradedKey.ERROR.value: failed} if failed else {}
+
+    @staticmethod
+    def _failed(run_id: str, outcomes: Sequence[AdvisoryDocumentsRefresh]) -> int:
+        failed = [o for o in outcomes if not o.ok]
+        for outcome in failed:
+            log.warning("run %s %s documents: %s", run_id, outcome.source, outcome.error)
+        return len(failed)
 
 
 class LedgerAuditMaterializer:
@@ -341,6 +444,29 @@ class DashboardsMaterializer:
         return JobResult.partly(degraded, tuple(map(str, written))).model_copy(
             update={"reason": OrderReason.SOURCE_UNAVAILABLE if result.failed else None}
         )
+
+
+class InsightBuildsMaterializer:
+    """`insight_builds`: the dashboards lane's fast leg (performance-lane wave (d), foundry#56) —
+    fold the four census views once and store them as the newest build, the artifact
+    ``GET /v1/insights/{name}`` serves between builds instead of folding per request. One
+    GLOBAL build serves every scope; the caller's authorization filters what it serves."""
+
+    asset = "insight_builds"
+
+    def __init__(self, services: Services) -> None:
+        self._insight = services.insight
+
+    def materialize(self, request: AssetRequest) -> JobResult:
+        try:
+            result = self._insight.record_builds()
+        except (ValueError, ConfigError) as e:
+            log.warning("run %s: %s: %s", request.run_id, OrderReason.BAD_REQUEST, e)
+            return JobResult.failed(OrderReason.BAD_REQUEST)
+        except TraustError as e:
+            log.warning("run %s: %s: %s", request.run_id, OrderReason.SOURCE_UNAVAILABLE, e)
+            return JobResult.failed(OrderReason.SOURCE_UNAVAILABLE)
+        return JobResult.succeeded((str(result.artifact_id),))
 
 
 class BelowRangePacketsMaterializer:

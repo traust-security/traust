@@ -7,13 +7,13 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
-from traust_core.v1.errors import ConfigError, ServiceError, ValidationError
+from traust_core.v1.errors import ConfigError, ConflictError, ServiceError, ValidationError
 from traust_core.v1.models.assessment import Assessment, AssessmentKind
 from traust_core.v1.models.inventory import RepositoryRef
-from traust_core.v1.models.operations import AssetRequest, JobResult, OrderReason
+from traust_core.v1.models.operations import AssetRequest, JobResult, OrderReason, WorkerId
 from traust_core.v1.models.values import HttpsRepoUrl
 from traust_core.v1.providers.base import Acquisition, Readiness, Result
 from traust_core.v1.providers.forge_archive import ArchiveCheckout
@@ -30,14 +30,16 @@ __all__ = ["home"]
 
 HOSTS = ("github.com",)
 SBOM_ID = UUID(int=9)
+ORDER = UUID(int=10)
+WORKER = WorkerId("worker:snapshot")
 
 
 class Exposure:
     def __init__(self, outcome: Exception | None = None) -> None:
         self.outcome, self.asked = outcome, []
 
-    def record_manifest_sbom(self, repository_ref_id: UUID) -> Any:
-        self.asked.append(repository_ref_id)
+    def record_manifest_sbom(self, repository_ref_id: UUID, **claim: Any) -> Any:
+        self.asked.append((repository_ref_id, claim))
         if self.outcome is not None:
             raise self.outcome
         return type("Sbom", (), {"id": SBOM_ID})
@@ -66,7 +68,9 @@ class Services:
 def materialize(services: Services, partition: str = REPO) -> JobResult:
     materializer = ManifestSbomMaterializer(services, HOSTS)  # type: ignore[arg-type]
     return materializer.materialize(
-        AssetRequest(asset="manifest_sbom", run_id=str(uuid4()), partition=partition)
+        AssetRequest(asset="manifest_sbom", run_id=str(ORDER), partition=partition),
+        worker=WORKER,
+        lease_generation=17,
     )
 
 
@@ -91,15 +95,26 @@ def materialize(services: Services, partition: str = REPO) -> JobResult:
             ValidationError("unsafe archive member '/etc/x'"),
             JobResult.partly({"error": 1}),
         ),
+        (ConflictError("stale lease generation"), JobResult.failed(OrderReason.RUNNER_CRASHED)),
     ],
-    ids=["recorded", "head gone", "no access", "over cap", "not configured", "bad archive"],
+    ids=[
+        "recorded",
+        "gone",
+        "no access",
+        "over cap",
+        "not configured",
+        "unsafe archive",
+        "lost lease",
+    ],
 )
 def test_the_materializer_answers_each_door_outcome(
     outcome: Exception | None, want: JobResult
 ) -> None:
     exposure = Exposure(outcome)
     assert materialize(Services(exposure)) == want
-    assert exposure.asked == [UUID(int=8)]
+    assert exposure.asked == [
+        (UUID(int=8), {"run_order_id": ORDER, "worker": WORKER, "lease_generation": 17})
+    ]
 
 
 @pytest.mark.parametrize(
@@ -233,16 +248,21 @@ def test_a_bad_head_archive_degrades_that_head_not_the_walk() -> None:
     bad_archive = ValidationError("unsafe archive member '/etc/x'")
 
     class FirstHeadFails(Exposure):
-        def record_manifest_sbom(self, repository_ref_id: UUID) -> Any:
+        def record_manifest_sbom(self, repository_ref_id: UUID, **claim: Any) -> Any:
             if repository_ref_id == UUID(int=1):
                 raise bad_archive
-            return super().record_manifest_sbom(repository_ref_id)
+            return super().record_manifest_sbom(repository_ref_id, **claim)
 
     failing = FirstHeadFails()
     services = Services(failing)  # type: ignore[arg-type]
     services.portfolio = TwoHeadPortfolio()  # type: ignore[assignment]
     result = ManifestSbomMaterializer(services, HOSTS).materialize(  # type: ignore[arg-type]
-        AssetRequest(asset="manifest_sbom", run_id="t", partition=REPO)
+        AssetRequest(asset="manifest_sbom", run_id=str(ORDER), partition=REPO),
+        worker=WORKER,
+        lease_generation=17,
     )
     assert result == JobResult.partly({"error": 1}, (str(SBOM_ID),))
-    assert failing.asked == [UUID(int=2)]  # the walk continued: head 2 recorded after head 1
+    # the walk continued: head 2 recorded after head 1, under the order's claim
+    assert failing.asked == [
+        (UUID(int=2), {"run_order_id": ORDER, "worker": WORKER, "lease_generation": 17})
+    ]

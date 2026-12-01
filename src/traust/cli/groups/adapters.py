@@ -20,7 +20,13 @@ from traust_core.v1.context.tool_reports import (
     osv_sbom_report,
     yara_report,
 )
-from traust_core.v1.errors import ConfigError, IntegrityError, ValidationError
+from traust_core.v1.errors import (
+    ConfigError,
+    IntegrityError,
+    ScannerError,
+    TraustError,
+    ValidationError,
+)
 
 from traust.cli.groups._registry import OpSpec, passthrough_op
 from traust.context import load
@@ -28,11 +34,18 @@ from traust.context import load
 
 def add_opengrep_args(ap) -> None:
     ap.add_argument("target", help="Checkout directory to scan.")
-    ap.add_argument(
+    sources = ap.add_mutually_exclusive_group()
+    sources.add_argument(
         "--rules",
         action="append",
         default=[],
-        help="Rules source (path | git URL[@SHA] | p/<pack>). Repeatable.",
+        help="Replace the default rules (local path | HTTPS git URL@SHA). Repeatable.",
+    )
+    sources.add_argument(
+        "--add-rules",
+        action="append",
+        default=[],
+        help="Vet and add a rules source (local path | HTTPS git URL@SHA). Repeatable.",
     )
     ap.add_argument("--out", help="Output file (default: <target-basename>-opengrep.json).")
     ap.add_argument(
@@ -74,6 +87,7 @@ def call_opengrep(args) -> int:
             args.rules,
             pack=args.rule_pack,
             rule_allow=args.rule_allow,
+            add_rules=args.add_rules,
             timeout=args.timeout,
             binary=args.opengrep,
         )
@@ -83,11 +97,8 @@ def call_opengrep(args) -> int:
     except (ValidationError, IntegrityError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
-    except TimeoutError:
-        print(f"opengrep timed out after {args.timeout}s", file=sys.stderr)
-        return 1
-    except RuntimeError:
-        print("opengrep produced no JSON", file=sys.stderr)
+    except ScannerError as error:
+        print(f"{error.reason.value}: {error}", file=sys.stderr)
         return 1
 
     facts = report["facts"]
@@ -104,6 +115,12 @@ def call_opengrep(args) -> int:
         f"{report['stats']['skipped_rules']} skipped rule(s)"
     )
     print(f"  rules: {', '.join(r['source'] for r in report['rules'])}")
+    if refused := report["additive_rules"]["refused"]:
+        print(
+            f"WARNING: degraded — {len(refused)} additive rule "
+            "refusal(s); see additive_rules.refused in the report",
+            file=sys.stderr,
+        )
     print(f"  report: {out}")
     return 0
 
@@ -336,7 +353,11 @@ def call_osv(args) -> int:
     if not repo.is_dir():
         print(f"not a directory: {repo}", file=sys.stderr)
         return 2
-    core, scanner, timeout = _osv_core(args, source)
+    try:
+        core, scanner, timeout = _osv_core(args, source)
+    except TraustError as e:  # an unset feeds.api_keys variable: a refusal, never a traceback
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
     if scanner is None:
         _note_unresolved_manifests()
     body = osv_report(core, repo, scanner=scanner, timeout=timeout, freeze=not args.no_freeze)
@@ -366,7 +387,11 @@ def _call_osv_sbom(args, source: str) -> int:
         except (OSError, json.JSONDecodeError) as e:
             print(f"ERROR: cannot read --grype {args.grype}: {e}", file=sys.stderr)
             return 2
-    core, scanner, timeout = _osv_core(args, source)
+    try:
+        core, scanner, timeout = _osv_core(args, source)
+    except TraustError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
     try:
         body = osv_sbom_report(core, args.sbom, scanner=scanner, timeout=timeout, grype=grype)
     except ValueError as e:  # not syft JSON

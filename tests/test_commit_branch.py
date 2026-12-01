@@ -112,7 +112,10 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str | None]]:
     """Each door's register_commit call (sha, branch); the door stops there."""
     calls: list[tuple[str, str | None]] = []
 
-    def register_commit(services: Any, repository_id: Any, sha: str, branch: str | None) -> Any:
+    def register_commit(
+        services: Any, repository_id: Any, sha: str, branch: str | None, tag: str | None = None
+    ) -> Any:
+        assert tag is None  # these reports state no tag (tests/test_record_tag_ref.py does)
         calls.append((sha, branch))
         raise Refused("stop")
 
