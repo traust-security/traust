@@ -37,6 +37,7 @@ from traust_core.v1.models.artifacts import BelowRangeVerdictsArtifact
 from traust_core.v1.models.below_range import BelowRangeInput, BelowRangeStatus
 from traust_core.v1.models.common import Provenance
 from traust_core.v1.models.dependencies import (
+    AdvisoryIdentifier,
     AdvisoryRecord,
     ImpactAnalysis,
     MatchAdjudications,
@@ -188,20 +189,27 @@ def symbols(argv: list[str] | None = None) -> int:
 
 class _SharedCheckout:
     """One commit's checkout, made the first time an analysis needs it and released once: an
-    adjudication analysing many advisories at one commit clones it a single time."""
+    adjudication analysing many advisories at one commit clones it (or fails to) a single time."""
 
     def __init__(self, core: Context, services: Services) -> None:
         self._core, self._services = core, services
         self._workspace: Any = None
+        self._failed: OSError | TraustError | None = None
 
     def path(self, repository_url: str, sha: str) -> Path:
+        if self._failed is not None:
+            raise self._failed
         if self._workspace is None:
-            self._workspace = self._services.checkouts.checkout(
-                CheckoutRequest(
-                    repo=HttpsRepoUrl.parse(repository_url, self._core.config.forge_hosts),
-                    ref=GitSha.parse(sha),
-                )
-            ).data
+            try:
+                self._workspace = self._services.checkouts.checkout(
+                    CheckoutRequest(
+                        repo=HttpsRepoUrl.parse(repository_url, self._core.config.forge_hosts),
+                        ref=GitSha.parse(sha),
+                    )
+                ).data
+            except (OSError, TraustError) as e:
+                self._failed = e
+                raise
         return Path(self._workspace.path)
 
     def release(self) -> None:
@@ -396,9 +404,17 @@ def adjudicate(argv: list[str] | None = None) -> int:
                         _analyze_one(core, services, identifier, ref_id, args.scan, shared)
                     )
             finally:
-                shared.release()
-        report = exposure.adjudicate(ref_id, matches, leads)
-        doc = _adjudication_doc(report, analyzed)
+                # the adjudication stands: a failed release is reported beside it, never
+                # instead of it (as the session checkout)
+                try:
+                    shared.release()
+                except (OSError, TraustError) as e:
+                    print(f"checkout release failed: {e}", file=sys.stderr)
+        failed = [a["advisory"] for a in analyzed if a["status"].startswith("not analysed")]
+        report = exposure.adjudicate(
+            ref_id, matches, leads, unanalysed=[AdvisoryIdentifier(a) for a in failed]
+        )
+        doc = _adjudication_doc(report, analyzed if args.analyze else None)
         degraded[0] = doc["status"] == "degraded"
         text = json.dumps(doc, indent=2)
         if args.out is None:
@@ -431,7 +447,7 @@ def _analyze_one(
     return {"advisory": identifier, "status": f"{len(done)} recorded"}
 
 
-def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]) -> dict:
+def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]] | None) -> dict:
     """The adjudication in the report's own shapes: `findings` to file (each with its
     `finding.dependency` block), `not_affected` entries to copy into the report section, and
     `dependency_audit` leads, beside the full result."""
@@ -455,13 +471,14 @@ def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]
                 "rationale": r.rationale,
             }
         )
-    skipped = [a for a in analyzed if a["status"].startswith("not analysed")]
+    skipped = [a for a in analyzed or () if a["status"].startswith("not analysed")]
+    # not_analysed (no --analyze): impact analysis was not run here, so never record it "ran";
+    # degraded: an advisory's analysis failed, its matches stay findings (never eliminated)
+    status = "not_analysed" if analyzed is None else "degraded" if skipped else "complete"
     return {
         "repository_ref_id": str(report.repository_ref_id),
-        # degraded: an analysis didn't run; record deterministic_steps["impact-analysis"] as
-        # degraded with a coverage gap naming these advisories, never as "ran"
-        "status": "degraded" if skipped else "complete",
-        "analyzed": analyzed,
+        "status": status,
+        "analyzed": analyzed or [],
         "findings": findings,
         "not_affected": eliminated,
         # the report's dependency_audit.entries shape; `leads` keeps each in full

@@ -463,7 +463,9 @@ block, gap, range statements and govulncheck trace), `not_affected` entries in
 the report's shape, and `dependency_audit` leads (candidates with no installed
 version, or an advisory id or package it couldn't read). `--analyze` runs
 `impact analyze` for the commit for every matched advisory first; without it,
-a match with no recorded analysis is a finding, never an elimination.
+a match with no recorded analysis is a finding, never an elimination. Its
+`status` is `complete`, `not_analysed` (no `--analyze`) or `degraded` (exit 3:
+an advisory's analysis failed, and its matches stay findings).
 
 `impact find`, `package`, `symbols`, `analyze` and `sweep` accept repeatable
 `--advisory-file <osv.json>` inputs exported from OSV's per-ID endpoint.

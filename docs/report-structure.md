@@ -319,10 +319,11 @@ are traust-contracts' own: the `finding.dependency` block, the
      `deterministic_steps["impact-analysis"]` as `"ran"`. `degraded` (exit
      3): an advisory's analysis didn't run; record `"degraded: <advisories>"`
      with a `coverage_gaps` entry naming each `not analysed` advisory and its
-     reason. Their matches are still in `findings`, unverified, never clean.
-     When the step is skipped altogether, record `"skipped: <reason>"` with a
-     coverage gap; every match is then a finding at the published score,
-     unverified, with the gap named.
+     reason. Their matches are still in `findings`, unverified, never clean:
+     the adjudicator never eliminates a match on what a failed analysis left
+     recorded. `not_analysed` (run without `--analyze`): the step didn't run
+     here; record `"skipped: <reason>"` with a coverage gap, never `"ran"`,
+     and file every match as the output files it.
 3. **File by the evidence.** The adjudicator applies this table; it is
    stated here so a reader can check its output:
 

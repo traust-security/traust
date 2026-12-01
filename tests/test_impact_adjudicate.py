@@ -73,7 +73,7 @@ def test_an_out_of_range_match_is_a_not_affected_entry_once_analysed(
     assert run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)[0] == 0
     scans = osv(tmp_path, candidate("4.17.21"))
     rc, before = adjudicate(home, "--osv", str(scans))
-    assert rc == 0
+    assert (rc, before["status"]) == (0, "not_analysed")  # never recorded as an analysis that ran
     [finding] = before["findings"]  # no recorded analysis yet: never eliminated
     assert finding["unverified"] is True and before["not_affected"] == []
     rc, after = adjudicate(home, "--osv", str(scans), "--analyze")
@@ -162,9 +162,15 @@ def test_a_failing_analysis_never_loses_the_adjudication(
     assert "forge refused" in doc["analyzed"][0]["status"]
 
 
-def test_scan_clones_the_commit_once_for_every_advisory(
-    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def two_advisories_to_scan(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clone_fails: bool = False,
+    release_fails: bool = False,
+) -> tuple[list[str], Path]:
+    """Two advisories on lodash 4.17.20 that the SBOM leaves undecided, so `--scan` checks the
+    commit out; returns the checkouts attempted and the scanner output."""
     from tests.test_impact_doors import Lookup
 
     other = LODASH.model_copy(update={"identifier": "GHSA-aaaa-bbbb-cccc"})
@@ -183,16 +189,65 @@ def test_scan_clones_the_commit_once_for_every_advisory(
 
     def counted(self: Any, request: CheckoutRequest) -> Any:
         clones.append(str(request.ref))
+        if clone_fails:
+            raise OSError("the forge timed out")
         workspace = Workspace(repo=request.repo, sha=request.ref, path=tree, provider=self.name)
         return Result(workspace, Acquisition(provider="mirror", acquired_at=datetime.now(UTC)))
 
+    def release(self: Any, workspace: Any) -> None:
+        if release_fails:
+            raise OSError("workspace busy")
+
     for provider in (ArchiveCheckout, MirrorCheckout):
         monkeypatch.setattr(provider, "checkout", counted)
-        monkeypatch.setattr(provider, "release", lambda self, workspace: None)
+        monkeypatch.setattr(provider, "release", release)
     second = dict(candidate("4.17.20"), osv_id=other.identifier)
-    rc, doc = adjudicate(
-        home, "--osv", str(osv(tmp_path, candidate("4.17.20"), second)), "--analyze", "--scan"
-    )
+    return clones, osv(tmp_path, candidate("4.17.20"), second)
+
+
+def test_scan_clones_the_commit_once_for_every_advisory(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clones, scans = two_advisories_to_scan(home, tmp_path, monkeypatch)
+    rc, doc = adjudicate(home, "--osv", str(scans), "--analyze", "--scan")
     assert [a["status"] for a in doc["analyzed"]] == ["1 recorded", "1 recorded"], doc["analyzed"]
     assert rc == 0
     assert clones == [SHA]  # one checkout for both advisories
+
+
+def test_a_failed_clone_is_tried_once_for_every_advisory(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clones, scans = two_advisories_to_scan(home, tmp_path, monkeypatch, clone_fails=True)
+    rc, doc = adjudicate(home, "--osv", str(scans), "--analyze", "--scan")
+    assert (rc, doc["status"]) == (3, "degraded")
+    assert clones == [SHA]  # the second advisory reuses the failure, never re-clones
+    assert all("timed out" in a["status"] for a in doc["analyzed"])
+
+
+def test_a_failed_release_never_loses_the_adjudication(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, scans = two_advisories_to_scan(home, tmp_path, monkeypatch, release_fails=True)
+    rc, doc = adjudicate(home, "--osv", str(scans), "--analyze", "--scan")
+    assert (rc, doc["status"]) == (0, "complete")
+    assert len(doc["findings"]) == 2
+    assert "release failed" in capsys.readouterr().err
+
+
+def test_a_failed_analysis_never_eliminates_on_what_was_recorded_before(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.21")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    scans = str(osv(tmp_path, candidate("4.17.21")))
+    assert adjudicate(home, "--osv", scans, "--analyze")[1]["not_affected"]
+
+    def fails(*_: object, **__: object) -> list[Any]:
+        raise OSError("recording the second package failed")
+
+    monkeypatch.setattr(impact, "_analyze_commit", fails)
+    rc, doc = adjudicate(home, "--osv", scans, "--analyze")
+    assert (rc, doc["status"], doc["not_affected"]) == (3, "degraded", [])
+    [finding] = doc["findings"]
+    assert (finding["unverified"], finding["gap"]) == (True, "undetermined")
