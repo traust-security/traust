@@ -478,8 +478,9 @@ def _no_air_gap() -> None:
 def manifest_sbom(argv: list[str] | None = None) -> int:
     ap = _parser(
         "manifest-sbom",
-        "The manifest_sbom asset's materializer: the dependency SBOM of an inventory repository's "
-        "observed default head, from its manifests on the forge. Prints the JobResult; its "
+        "The manifest_sbom asset's materializer: the dependency SBOM of each of an inventory "
+        "repository's tracked heads (its attached branch lines' latest commits), from their "
+        "manifests on the forge; a head that has one is a lookup. Prints the JobResult; its "
         "outcome is the exit code.",
     )
     ap.add_argument("--repo", required=True, help="https URL of an inventory repository")
