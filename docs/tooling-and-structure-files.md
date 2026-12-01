@@ -24,6 +24,7 @@ The schemas below (from the installed `traust-contracts` package) are the comple
 | `schemas/v1/validation.schema.json` | JSON Schema for live-validation reports |
 | `schemas/v1/remediation.schema.json` | JSON Schema for remediation patches |
 | `schemas/v1/verification.schema.json` | JSON Schema for remediation-verification reports |
+| `traust-contracts/artifacts_schema/v1/backport-report.schema.json` | JSON Schema for backport-fix reports (`<repo>-backport-report.json`): one result per target release branch, a summary Core recomputes, and a verification hint naming only landed backports; validated by contract name through `traust reporting validate` |
 | `schemas/v1/impact-analysis.schema.json` | JSON Schema for CVE impact-analysis artifacts |
 | `schemas/v1/layer.schema.json` | JSON Schema for findings-disposition layers (track-findings ledger) |
 | `schemas/v1/refuted-register.schema.json` | JSON Schema for the refuted-finding register: triage or validation refutations kept, integrity-bound, for later execution evidence and countersign |
