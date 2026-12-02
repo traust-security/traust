@@ -470,10 +470,13 @@ def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]
     `finding.dependency` block), `not_affected` entries to copy into the report section, and
     `dependency_audit` leads, beside the full result."""
     findings, eliminated = [], []
+    # an entry is the contract's shape (no extra keys), so its advisory's other names sit beside
+    eliminated_aliases: dict[str, list[str]] = {}
     for r in report.results:
         dependency = r.dependency.model_dump(mode="json", exclude_none=True)
         if r.outcome == MatchOutcome.NOT_AFFECTED:
             eliminated.append({"dependency": dependency, "rationale": r.rationale})
+            eliminated_aliases[str(r.dependency.advisory)] = list(r.aliases)
             continue
         findings.append(
             {
@@ -499,6 +502,7 @@ def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]
         "analyzed": analyzed or [],
         "findings": findings,
         "not_affected": eliminated,
+        "not_affected_aliases": eliminated_aliases,
         # the report's dependency_audit.entries shape; `leads` keeps each in full
         "dependency_audit": [_audit_entry(lead) for lead in report.leads],
         "leads": [lead.model_dump(mode="json") for lead in report.leads],

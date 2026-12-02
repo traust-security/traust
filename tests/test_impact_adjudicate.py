@@ -80,6 +80,9 @@ def test_an_out_of_range_match_is_a_not_affected_entry_once_analysed(
     assert rc == 0
     assert after["analyzed"] == [{"advisory": LODASH.identifier, "status": "1 recorded"}]
     [entry] = after["not_affected"]
+    # the entry is the contract's shape; its advisory's other names sit beside it
+    assert set(entry) == {"dependency", "rationale"}
+    assert entry["dependency"]["advisory"] in after["not_affected_aliases"]
     assert after["findings"] == []
     assert entry["dependency"]["classification"] == "version_not_in_range"
     assert entry["dependency"]["impact_artifact"]
@@ -303,3 +306,39 @@ def test_read_only_refuses_to_analyse(home: Path, tmp_path: Path) -> None:
                 scans,
                 *flags,
             )
+
+
+def test_an_eliminated_match_names_its_advisorys_aliases_beside_the_entry() -> None:
+    import uuid
+
+    from traust_core.v1.models.dependencies import (
+        MatchAdjudication,
+        MatchAdjudications,
+        MatchDependency,
+        MatchOutcome,
+        MatchScanner,
+    )
+    from traust_core.v1.models.vocabulary import Ecosystem, ImpactClassification
+
+    eliminated = MatchAdjudication(
+        dependency=MatchDependency(
+            advisory="CVE-2023-30861",
+            module="flask",
+            ecosystem=Ecosystem.PYPI,
+            installed_version="3.0.0",
+            classification=ImpactClassification.VERSION_NOT_IN_RANGE,
+            impact_artifact=str(uuid.uuid4()),
+        ),
+        aliases=("GHSA-m2qf-hxjv-5gpq",),
+        scanners=(MatchScanner.OSV,),
+        outcome=MatchOutcome.NOT_AFFECTED,
+        unverified=False,
+        rationale="outside the range",
+    )
+    doc = impact._adjudication_doc(
+        MatchAdjudications(repository_ref_id=uuid.uuid4(), results=(eliminated,)), None
+    )
+    [entry] = doc["not_affected"]
+    assert set(entry) == {"dependency", "rationale"}  # copied verbatim into the contract's entry
+    # a candidate naming the GHSA finds the CVE-named elimination
+    assert doc["not_affected_aliases"] == {"CVE-2023-30861": ["GHSA-m2qf-hxjv-5gpq"]}

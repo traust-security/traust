@@ -670,8 +670,10 @@ single <finding> with category=none and a one-line note of what you covered.
    `--read-only` writes nothing to traust-core: it reads a commit Core
    already holds, keeps no advisory and runs no analysis. For each
    advisory-backed candidate, take the result for its advisory (or one of
-   the result's `aliases`), `module` and `installed_version`. Copy it;
-   never re-judge it:
+   its other names: a `findings` result's `aliases`, or
+   `not_affected_aliases[<the entry's dependency.advisory>]` for an
+   eliminated one), `module` and `installed_version`. Copy it; never
+   re-judge it:
    - **In the output's `findings`:** copy its `dependency` block into the
      finding's `dependency`. The candidate stays a finding at its own
      severity.

@@ -460,7 +460,8 @@ deletes files. Run it with the checkout's installed dependency environment.
 matches to its impact rows and files each by the dependency gate's table
 (docs/report-structure.md): `findings` (each with its `finding.dependency`
 block, gap, range statements and govulncheck trace), `not_affected` entries in
-the report's shape, and `dependency_audit` leads (candidates with no installed
+the report's shape (each advisory's other names in `not_affected_aliases`, since
+the entry takes no extra keys), and `dependency_audit` leads (candidates with no installed
 version, or an advisory id or package it couldn't read). `--analyze` runs
 `impact analyze` for the commit for every matched advisory first; without it,
 a match with no recorded analysis is a finding, never an elimination. Its
