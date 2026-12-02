@@ -374,3 +374,41 @@ def test_analyses_run_in_advisory_order_whatever_order_the_scans_list_them(
     assert rc == 0
     names = [a["advisory"] for a in out["analyzed"]]
     assert names == sorted(names) and len(names) == 2
+
+
+def test_two_eliminations_of_one_advisory_keep_every_alias() -> None:
+    import uuid
+
+    from traust_core.v1.models.dependencies import (
+        MatchAdjudication,
+        MatchAdjudications,
+        MatchDependency,
+        MatchOutcome,
+        MatchScanner,
+    )
+    from traust_core.v1.models.vocabulary import Ecosystem, ImpactClassification
+
+    def eliminated(module: str, aliases: tuple[str, ...]) -> MatchAdjudication:
+        return MatchAdjudication(
+            dependency=MatchDependency(
+                advisory="CVE-2026-0001",
+                module=module,
+                ecosystem=Ecosystem.NPM,
+                installed_version="1.0.0",
+                classification=ImpactClassification.VERSION_NOT_IN_RANGE,
+                impact_artifact=str(uuid.uuid4()),
+            ),
+            aliases=aliases,
+            scanners=(MatchScanner.OSV,),
+            outcome=MatchOutcome.NOT_AFFECTED,
+            unverified=False,
+            rationale="outside the range",
+        )
+
+    results = (eliminated("a", ("GHSA-aaaa-aaaa-aaaa",)), eliminated("b", ("GHSA-bbbb-bbbb-bbbb",)))
+    doc = impact._adjudication_doc(
+        MatchAdjudications(repository_ref_id=uuid.uuid4(), results=results), None
+    )
+    assert doc["not_affected_aliases"] == {
+        "CVE-2026-0001": ["GHSA-aaaa-aaaa-aaaa", "GHSA-bbbb-bbbb-bbbb"]
+    }

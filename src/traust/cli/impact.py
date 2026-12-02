@@ -477,7 +477,9 @@ def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]
         dependency = r.dependency.model_dump(mode="json", exclude_none=True)
         if r.outcome == MatchOutcome.NOT_AFFECTED:
             eliminated.append({"dependency": dependency, "rationale": r.rationale})
-            eliminated_aliases[str(r.dependency.advisory)] = list(r.aliases)
+            # every name here is the same advisory's: merged, never one result's over another's
+            named = eliminated_aliases.setdefault(str(r.dependency.advisory), [])
+            named[:] = sorted({*named, *r.aliases})
             continue
         findings.append(
             {
