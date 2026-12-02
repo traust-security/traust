@@ -1590,9 +1590,9 @@ requires-dist = [
     { name = "pyyaml" },
     { name = "referencing" },
     { name = "sigstore", marker = "extra == 'signing'", specifier = ">=4.0,<5.0" },
-    { name = "traust-core", git = "https://github.com/traust-security/traust-core.git?rev=2d121af818864503ceba32025bdfb24c46bfbc18" },
-    { name = "traust-core", extras = ["postgres"], marker = "extra == 'postgres'", git = "https://github.com/traust-security/traust-core.git?rev=2d121af818864503ceba32025bdfb24c46bfbc18" },
-    { name = "traust-core", extras = ["s3"], marker = "extra == 's3'", git = "https://github.com/traust-security/traust-core.git?rev=2d121af818864503ceba32025bdfb24c46bfbc18" },
+    { name = "traust-core", git = "https://github.com/traust-security/traust-core.git?rev=a958bafc4064e6628c70bf5d9904855d07038c8a" },
+    { name = "traust-core", extras = ["postgres"], marker = "extra == 'postgres'", git = "https://github.com/traust-security/traust-core.git?rev=a958bafc4064e6628c70bf5d9904855d07038c8a" },
+    { name = "traust-core", extras = ["s3"], marker = "extra == 's3'", git = "https://github.com/traust-security/traust-core.git?rev=a958bafc4064e6628c70bf5d9904855d07038c8a" },
 ]
 provides-extras = ["postgres", "s3", "signing"]
 
@@ -1606,7 +1606,7 @@ dev = [
 [[package]]
 name = "traust-contracts"
 version = "0.1.0"
-source = { git = "https://github.com/traust-security/traust-contracts.git?rev=c3eb4733be1de942558be284794d81d2998e5b19#c3eb4733be1de942558be284794d81d2998e5b19" }
+source = { git = "https://github.com/traust-security/traust-contracts.git?rev=07580be5dfd580190058a844d4d4269fa6825e35#07580be5dfd580190058a844d4d4269fa6825e35" }
 dependencies = [
     { name = "jsonschema", extra = ["format-nongpl"] },
     { name = "pydantic" },
@@ -1616,7 +1616,7 @@ dependencies = [
 [[package]]
 name = "traust-core"
 version = "0.1.0"
-source = { git = "https://github.com/traust-security/traust-core.git?rev=2d121af818864503ceba32025bdfb24c46bfbc18#2d121af818864503ceba32025bdfb24c46bfbc18" }
+source = { git = "https://github.com/traust-security/traust-core.git?rev=a958bafc4064e6628c70bf5d9904855d07038c8a#a958bafc4064e6628c70bf5d9904855d07038c8a" }
 dependencies = [
     { name = "cvss" },
     { name = "jsonschema", extra = ["format-nongpl"] },
