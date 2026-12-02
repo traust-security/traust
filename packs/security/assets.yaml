@@ -38,9 +38,9 @@ assets:
     params: {repo_url: HttpsRepoUrl}
     partitions: dynamic:repo
     deps: [inventory_discovery]
-    trigger: {every: 24h}
+    trigger: {every: 30d}
     priority: 20
-    freshness: {fail: 72h}
+    freshness: {fail: 90d}
     # core's observation scans each change's patch for secrets (the tripwire's scanner):
     # a deployment without gitleaks fails every observation of a changed repo, so the tool
     # is required — the engine's start gate and doctor refuse on it before any work.
