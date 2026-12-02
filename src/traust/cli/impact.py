@@ -1,5 +1,5 @@
-"""``traust impact find|package|sbom|symbols|analyze|sweep|below-range``: the impact-analysis
-and dependency-watch skills' doors on traust-core.
+"""``traust impact find|package|sbom|symbols|analyze|adjudicate|sweep|below-range``: the
+impact-analysis and dependency-watch skills' doors on traust-core.
 
 find     an advisory as its source states it now: identity, aliases, affected packages and ranges
 package  the advisories affecting one package version, as their source lists them now
@@ -8,6 +8,8 @@ sbom     a commit's manifest SBOM (CycloneDX / SPDX JSON from syft or osv-scanne
 symbols  the functions the advisory's fix touched: published, or mined from its fix commits
 analyze  every commit the advisory reaches (or one): evidence, classification, an `impact`
          assessment each, and a dependency finding for each `affected` commit
+adjudicate  a commit's scanner matches (OSV pre-scan, grype, govulncheck) joined to its impact
+         rows and filed by the D8 table: findings, not_affected entries and dependency_audit leads
 sweep    which known advisories touch the recorded SBOMs at all, each with its `analyze` argv
 document a registered feed source's document for one identifier (NVD, Red Hat CSAF or VEX, ...)
 enrich   EPSS and KEV on the CVE-bearing items of findings/candidates artifacts, with the
@@ -27,14 +29,20 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from traust_core.v1.context import CheckoutRequest, Context, Services
-from traust_core.v1.errors import NotFoundError, ValidationError
+from traust_core.v1.errors import NotFoundError, TraustError, ValidationError
 from traust_core.v1.models.artifacts import BelowRangeVerdictsArtifact
 from traust_core.v1.models.below_range import BelowRangeInput, BelowRangeStatus
 from traust_core.v1.models.common import Provenance
 from traust_core.v1.models.dependencies import (
+    AdvisoryIdentifier,
     AdvisoryRecord,
+    ImpactAnalysis,
+    MatchAdjudications,
+    MatchLead,
+    MatchOutcome,
     SweepStatus,
     Version,
     parse_advisory_identifier,
@@ -179,6 +187,77 @@ def symbols(argv: list[str] | None = None) -> int:
     return run(call)
 
 
+class _SharedCheckout:
+    """One commit's checkout, made the first time an analysis needs it and released once: an
+    adjudication analysing many advisories at one commit clones it (or fails to) a single time."""
+
+    def __init__(self, core: Context, services: Services) -> None:
+        self._core, self._services = core, services
+        self._workspace: Any = None
+        self._failed: OSError | TraustError | None = None
+
+    def path(self, repository_url: str, sha: str) -> Path:
+        if self._failed is not None:
+            raise self._failed
+        if self._workspace is None:
+            try:
+                self._workspace = self._services.checkouts.checkout(
+                    CheckoutRequest(
+                        repo=HttpsRepoUrl.parse(repository_url, self._core.config.forge_hosts),
+                        ref=GitSha.parse(sha),
+                    )
+                ).data
+            except (OSError, TraustError) as e:
+                self._failed = e
+                raise
+        return Path(self._workspace.path)
+
+    def release(self) -> None:
+        if self._workspace is not None:
+            self._services.checkouts.release(self._workspace)
+            self._workspace = None
+
+
+def _analyze_commit(
+    core: Context,
+    services: Services,
+    advisory_id: uuid.UUID,
+    ref_id: uuid.UUID,
+    scan: bool,
+    judged: list[str],
+    feature_desc: str | None,
+    checkout: _SharedCheckout | None = None,
+) -> list[tuple[str, str, ImpactAnalysis]]:
+    """Analyse one commit for one advisory and record each package version Core prepared:
+    with `scan`, the commits its SBOMs leave undecided are cloned and the tiers run (once per
+    commit when the caller shares a checkout)."""
+    exposure = services.exposure
+    version = harness_version()
+    # Core prepares every applicable package for this commit.
+    prepared = exposure.prepare(advisory_id, ref_id, judged=judged)
+    if scan and any(p.evidence.classification(p.package.ecosystem) in UNDECIDED for p in prepared):
+        [subject] = {item.subject for item in prepared}
+        own = checkout is None
+        shared = checkout or _SharedCheckout(core, services)
+        try:
+            path = shared.path(subject.repository_url, subject.sha)
+            prepared = exposure.prepare(advisory_id, ref_id, path, judged)
+        finally:
+            if own:
+                shared.release()
+    recorded = []
+    for item in prepared:
+        source = Provenance(
+            run_id=uuid.uuid4(),
+            source=SourceType.IMPACT_REPORT,
+            occurred_at=datetime.now(UTC),
+        )
+        doc = item.document(version, feature_desc)
+        done = exposure.record(ref_id, doc, source)
+        recorded.append((item.subject.repository_url, item.subject.sha, done))
+    return recorded
+
+
 def analyze(argv: list[str] | None = None) -> int:
     ap = _parser("analyze", "Assess every commit an advisory reaches, or one, and record each.")
     ap.add_argument("advisory")
@@ -222,35 +301,12 @@ def analyze(argv: list[str] | None = None) -> int:
                     if r.repository_ref_id
                 )
             )
-        version = harness_version()
         judged = [s.strip() for s in args.symbols.split(",") if s.strip()]
         recorded = []
         for ref_id in commits:
-            # Core prepares every applicable package for this commit.
-            prepared = exposure.prepare(advisory_id, ref_id, judged=judged)
-            if args.scan and any(
-                p.evidence.classification(p.package.ecosystem) in UNDECIDED for p in prepared
-            ):
-                [subject] = {item.subject for item in prepared}
-                workspace = services.checkouts.checkout(
-                    CheckoutRequest(
-                        repo=HttpsRepoUrl.parse(subject.repository_url, core.config.forge_hosts),
-                        ref=GitSha.parse(subject.sha),
-                    )
-                ).data
-                try:
-                    prepared = exposure.prepare(advisory_id, ref_id, workspace.path, judged)
-                finally:
-                    services.checkouts.release(workspace)
-            for item in prepared:
-                source = Provenance(
-                    run_id=uuid.uuid4(),
-                    source=SourceType.IMPACT_REPORT,
-                    occurred_at=datetime.now(UTC),
-                )
-                doc = item.document(version, args.feature_desc)
-                done = exposure.record(ref_id, doc, source)
-                recorded.append((item.subject.repository_url, item.subject.sha, done))
+            recorded += _analyze_commit(
+                core, services, advisory_id, ref_id, args.scan, judged, args.feature_desc
+            )
         return {
             "advisory": record.identifier,
             "commits": len(commits),
@@ -285,6 +341,194 @@ def export(argv: list[str] | None = None) -> int:
         return None
 
     return run(call)
+
+
+def _read_json(path: Path | None, label: str) -> dict | None:
+    if path is None:
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValidationError(f"{label} {path}: not readable JSON ({e})") from e
+    if not isinstance(doc, dict):
+        raise ValidationError(f"{label} {path}: expected a JSON object")
+    return doc
+
+
+def adjudicate(argv: list[str] | None = None) -> int:
+    ap = _parser(
+        "adjudicate",
+        "Join a commit's scanner matches to its impact rows and file each by the D8 table.",
+    )
+    ap.add_argument("--repo-url", required=True, help="the audited repository")
+    ap.add_argument("--sha", required=True, help="the audited commit")
+    add_branch_arg(ap)
+    ap.add_argument("--osv", type=Path, help="`traust adapters osv` output (its candidates)")
+    ap.add_argument("--grype", type=Path, help="grype's JSON over the commit's or image's SBOM")
+    ap.add_argument("--govulncheck", type=Path, help="`traust adapters govulncheck` output")
+    ap.add_argument(
+        "--analyze",
+        action="store_true",
+        help="first analyse the commit for every matched advisory (`impact analyze --sha`)",
+    )
+    ap.add_argument(
+        "--scan",
+        action="store_true",
+        help="with --analyze: clone the commit when its SBOMs leave a package undecided",
+    )
+    ap.add_argument(
+        "--read-only",
+        action="store_true",
+        help="write nothing: read a commit Core already holds, keep no advisory, run no analysis",
+    )
+    ap.add_argument("-o", "--out", type=Path, help="write the JSON here instead of stdout")
+    args = ap.parse_args(argv)
+    if args.read_only and (args.analyze or args.scan):
+        ap.error("--read-only writes nothing: --analyze and --scan record analyses")
+    if args.scan and not args.analyze:
+        ap.error("--scan runs the analysis tiers: give --analyze too")
+    if not (args.osv or args.grype or args.govulncheck):
+        ap.error("give at least one scanner output: --osv, --grype or --govulncheck")
+    degraded = [False]
+
+    def call() -> str | None:
+        osv = _read_json(args.osv, "--osv")
+        grype = _read_json(args.grype, "--grype")
+        govulncheck = _read_json(args.govulncheck, "--govulncheck")
+        core = _core(args.config_home)
+        services = core.services()
+        exposure = services.exposure
+        url = HttpsRepoUrl.parse(args.repo_url, core.config.forge_hosts)
+        if args.read_only:
+            # read-only: the commit must already be Core's; it is never registered here
+            known = services.portfolio.find_repository(url)
+            if known is None or known.id is None:
+                raise NotFoundError(f"{url}: not in Core, so it has no impact rows to read")
+            ref_id = services.portfolio.inventory.find_ref(known.id, args.sha, args.branch).id
+        else:
+            repo = services.portfolio.register_repository(url, False)
+            ref_id = register_commit(services, repo.id, args.sha, args.branch).id
+        matches, leads = exposure.scanner_matches(osv=osv, grype=grype, govulncheck=govulncheck)
+        analyzed: list[dict[str, str]] = []
+        if args.analyze:
+            shared = _SharedCheckout(core, services)
+            try:
+                # sorted: the output is byte-identical whatever order the scanners emitted
+                for identifier in sorted({m.advisory for m in matches}):
+                    analyzed.append(
+                        _analyze_one(core, services, identifier, ref_id, args.scan, shared)
+                    )
+            finally:
+                # the adjudication stands: a failed release is reported beside it, never
+                # instead of it (as the session checkout)
+                try:
+                    shared.release()
+                except (OSError, TraustError) as e:
+                    print(f"checkout release failed: {e}", file=sys.stderr)
+        failed = [a["advisory"] for a in analyzed if a["status"].startswith("not analysed")]
+        report = exposure.adjudicate(
+            ref_id,
+            matches,
+            leads,
+            unanalysed=[AdvisoryIdentifier(a) for a in failed],
+            read_only=args.read_only,
+        )
+        doc = _adjudication_doc(report, analyzed if args.analyze else None)
+        degraded[0] = doc["status"] == "degraded"
+        text = json.dumps(doc, indent=2)
+        if args.out is None:
+            return text
+        args.out.write_text(text + "\n", encoding="utf-8")
+        return None
+
+    rc = run(call)
+    # degraded (exit 3, as the adapters): an analysis didn't run; its matches are findings
+    return 3 if rc == 0 and degraded[0] else rc
+
+
+def _analyze_one(
+    core: Context,
+    services: Services,
+    identifier: str,
+    ref_id: uuid.UUID,
+    scan: bool,
+    shared: _SharedCheckout,
+) -> dict[str, str]:
+    """One advisory's analysis of the commit; a failure is reported, never fatal: the
+    adjudication still files every match (one without a recorded analysis stays a finding)."""
+    try:
+        found = services.exposure.find_advisory(parse_advisory_identifier(identifier))
+        if found is None or found.advisory_id is None:
+            return {"advisory": identifier, "status": "not analysed: unknown advisory"}
+        done = _analyze_commit(core, services, found.advisory_id, ref_id, scan, [], None, shared)
+    except (OSError, TraustError) as e:
+        return {"advisory": identifier, "status": f"not analysed: {e}"}
+    return {"advisory": identifier, "status": f"{len(done)} recorded"}
+
+
+def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]] | None) -> dict:
+    """The adjudication in the report's own shapes: `findings` to file (each with its
+    `finding.dependency` block), `not_affected` entries to copy into the report section, and
+    `dependency_audit` leads, beside the full result."""
+    findings, eliminated = [], []
+    # an entry is the contract's shape (no extra keys), so its advisory's other names sit beside
+    eliminated_aliases: dict[str, list[str]] = {}
+    for r in report.results:
+        dependency = r.dependency.model_dump(mode="json", exclude_none=True)
+        if r.outcome == MatchOutcome.NOT_AFFECTED:
+            eliminated.append({"dependency": dependency, "rationale": r.rationale})
+            # every name here is the same advisory's: merged, never one result's over another's
+            named = eliminated_aliases.setdefault(str(r.dependency.advisory), [])
+            named[:] = sorted({*named, *r.aliases})
+            continue
+        findings.append(
+            {
+                "dependency": dependency,
+                "aliases": list(r.aliases),
+                "scanners": [str(s) for s in r.scanners],
+                "unverified": r.unverified,
+                "gap": r.gap.value if r.gap else None,
+                "range_conflict": [s.model_dump(mode="json") for s in r.range_conflict],
+                "govulncheck": r.govulncheck.value if r.govulncheck else None,
+                "govulncheck_trace": list(r.govulncheck_trace),
+                "core_finding_id": str(r.finding_id) if r.finding_id else None,
+                "rationale": r.rationale,
+            }
+        )
+    skipped = [a for a in analyzed or () if a["status"].startswith("not analysed")]
+    # not_analysed (no --analyze): impact analysis was not run here, so never record it "ran";
+    # degraded: an advisory's analysis failed, its matches stay findings (never eliminated)
+    status = "not_analysed" if analyzed is None else "degraded" if skipped else "complete"
+    return {
+        "repository_ref_id": str(report.repository_ref_id),
+        "status": status,
+        "analyzed": analyzed or [],
+        "findings": findings,
+        "not_affected": eliminated,
+        "not_affected_aliases": eliminated_aliases,
+        # the report's dependency_audit.entries shape; `leads` keeps each in full
+        "dependency_audit": [_audit_entry(lead) for lead in report.leads],
+        "leads": [lead.model_dump(mode="json") for lead in report.leads],
+    }
+
+
+def _audit_entry(lead: MatchLead) -> dict[str, str]:
+    """A lead as a report `dependency_audit` entry: package, version, status, notes."""
+    facts = [
+        lead.advisory or "advisory id missing",
+        f"not a match: {lead.reason.value}",
+        f"from {lead.scanner.value}",
+    ]
+    if lead.version_basis:
+        facts.append(f"version basis {lead.version_basis}")
+    if lead.ecosystem:
+        facts.append(f"ecosystem {lead.ecosystem.value}")
+    return {
+        "package": lead.module or "unidentified",
+        "version": lead.declared_version or "unknown",
+        "status": "lead",
+        "notes": "; ".join(facts),
+    }
 
 
 def sweep(argv: list[str] | None = None) -> int:

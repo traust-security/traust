@@ -55,6 +55,12 @@ allowed-tools:
   - Bash(python3 *-m traust.cli adapters opengrep:*)
   - Bash(python3 *-m traust.cli adapters llm-app:*)
   - Bash(python3 *-m traust.cli adapters grpc-guards:*)
+  # The OSV dependency pre-scan (Step 1.9; diff mode): candidate context, never findings.
+  - Bash(python3 *-m traust.cli adapters osv:*)
+  # The impact adjudicator, read-only (Step 3, item 1b): reads the commit's impact rows and
+  # writes nothing to traust-core (no registration, no advisory kept, no analysis); the CLI
+  # refuses --analyze and --scan beside --read-only. Never widen to `impact adjudicate:*`.
+  - Bash(python3 *-m traust.cli impact adjudicate --read-only:*)
   # Scope and context packet ONLY (Step 1.2/1.3, "## Diff mode (--diff)"):
   # traust-core reads the existing clone read-only (list-argv git, no
   # network) and traust's store; writes only its -o. Never authors a
@@ -274,8 +280,10 @@ as `"ran"`/`"skipped: <reason>"` in
 - `scan_k8s_hardening.py <target-dir>` — only when Kubernetes YAML is
   among the changed files; use only the `KHS-*` facts citing changed
   manifests.
-- `python3 -m traust.cli adapters osv --repo <target-dir>` (OSV API) —
-  only when the packet says `deps_manifests_changed: true`.
+- `python3 -m traust.cli adapters osv --repo <target-dir> --out /tmp/<repo>-osv.json`
+  (OSV API) — only when the packet says `deps_manifests_changed: true`.
+  Step 3, item 1b then adjudicates only the advisory-backed candidates the
+  review raised in the changed code.
   `status: degraded` (exit 3) is recorded as
   `"osv-scanner": "degraded: <counts>"`, `status: failed` (exit 2) as
   `"osv-scanner": "failed: <failure.status>"`; neither is ever clean.
@@ -426,6 +434,15 @@ exactly as it does to files read from the checkout.
    for every finding. Record `"llm-app": "ran: <kinds>"`, or `"ran: none"`
    when nothing is detected (no LLM focus area then, and `llm-integration`
    is `not_applicable` in `review_surface_coverage`, citing the pre-scan).
+9. **Deterministic dependency pre-scan.** Run
+   python3 -m traust.cli adapters osv --repo <target-dir> --out /tmp/<repo>-osv.json.
+   Its candidates are context, never findings: hand each focus-area
+   subagent the candidates of the manifests in its area, so a finding about
+   vulnerable dependency code names the advisory, module and installed
+   version (Step 3, item 1b). An outdated dependency on its own is still
+   never reported (DO NOT REPORT). Record `"osv-scanner"` as diff mode does:
+   `"ran"`, `"degraded: <counts>"` (exit 3) or `"failed: <failure.status>"`
+   (exit 2), neither ever clean.
 
 Tell the user the focus areas you'll scan, the source-file count, and
 whether a baseline audit was found (assessment id + finding count) before fanning
@@ -641,11 +658,39 @@ single <finding> with category=none and a one-line note of what you covered.
    `ecosystem`, `installed_version`, and the impact row's `classification`,
    `evidence_level` and `impact_artifact` when one exists), in the same
    shape as `finding.dependency` ([Severity authoring](../../../docs/report-structure.md#severity-authoring)).
+   Item 1b fills it from the adjudicator; never write the impact fields by hand.
    An informational note (vector and exploit scenario both `none`) is
    `informational` and has no `cvss`. A vector the calculator refuses
    goes back to its subagent once for a valid one. If it is still invalid,
    the finding files at `medium` with the description saying it is
    unscored, for `/triage`. A finding is never dropped for a bad vector.
+1b. **File advisory-backed findings by the adjudicator** (when the OSV
+   pre-scan ran and a candidate is advisory-backed). Run it once:
+   `python3 -m traust.cli impact adjudicate --read-only --repo-url <https URL of the origin remote> --sha <scanned commit> --osv /tmp/<repo>-osv.json -o /tmp/<repo>-adjudication.json`.
+   `--read-only` writes nothing to traust-core: it reads a commit Core
+   already holds, keeps no advisory and runs no analysis. For each
+   advisory-backed candidate, take the result for its advisory (or one of
+   its other names: a `findings` result's `aliases`, or
+   `not_affected_aliases[<the entry's dependency.advisory>]` for an
+   eliminated one), `module` and `installed_version`. Copy it; never
+   re-judge it:
+   - **In the output's `findings`:** copy its `dependency` block into the
+     finding's `dependency`. The candidate stays a finding at its own
+     severity.
+   - **In the output's `not_affected`:** a recorded impact analysis
+     eliminated the match. Move the candidate out of the findings into this
+     file's `not_affected` section, copying the entry (`dependency` and
+     `rationale`) verbatim. It is a paper trail, never ingested as a
+     finding.
+   - **No result:** keep the finding with the basic block (`advisory`,
+     `module`, `ecosystem`, `installed_version`); nothing decides it.
+
+   The adjudicator's other results, the matches no candidate raised, are
+   neither this scan's findings nor its `not_affected` entries: the OSV
+   candidates are context (and in diff mode, outside the change). Record
+   `"impact-adjudication"` in `deterministic_steps`: `"ran"`; `"skipped:
+   not in Core"` when it refuses a commit Core doesn't hold (nonzero exit,
+   nothing written); or `"skipped: no advisory-backed candidate"`.
 2. **Baseline dedupe** (when a baseline audit was found) — a candidate that
    matches a baseline finding (same file and same weakness class, at or
    near the same lines) is **known, not new**: remove it from the findings
@@ -836,7 +881,8 @@ dependency/advisory gate, scoped-baseline reachability, and the
 manifest-only lint stay with `/secure-code-audit` and
 `/secure-container-audit` — this skill's DO-NOT-REPORT list already
 excludes outdated-dependency findings outright, which is the stronger
-rule for a leads-generating scan.
+rule for a leads-generating scan. It adjudicates only the advisory-backed
+candidates its own review raised (Step 3, item 1b), read-only.
 
 ## Step 4 — Write output
 
@@ -880,6 +926,10 @@ convention as `<repo>-security-audit.{json,md}` and
   ],
   "known_findings": [
     {"title": "...", "matches_baseline_id": "EXAMPLE_REPO-9cb7556-004"}
+  ],
+  "not_affected": [
+    {"dependency": {"advisory": "GHSA-xxxx-xxxx-xxxx", "module": "...", "classification": "version_not_in_range", "impact_artifact": "<id>"},
+     "rationale": "<copied from the adjudicator, Step 3 item 1b>"}
   ],
   "summary": {
     "total": 0,
@@ -1070,6 +1120,10 @@ Consumed artifacts (producer named per artifact):
 - `<repo>-diff-packet.json` — produced and consumed inside this skill's
   diff mode (Step 0, `traust assessments prepare` → cluster briefs); a
   scratch evidence bundle, not a campaign artifact.
+- The read-only impact adjudication from `python3 -m traust.cli impact
+  adjudicate --read-only` — traust-core's impact rows for the scanned
+  commit, copied onto advisory-backed findings or into `not_affected`
+  (Step 3, item 1b); never a finding of its own.
 - Deterministic pre-scan facts from python3 -m traust.cli adapters checkov,
   python3 -m traust.cli adapters opengrep, python3 -m traust.cli adapters gitleaks, and
   python3 -m traust.cli adapters osv — candidate context, never findings.

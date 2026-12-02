@@ -16,6 +16,11 @@ IMPACT: dict[str, object] = {
     "analyze": passthrough_op(
         "impact", "Assess and record the commits an advisory reaches.", "analyze"
     ),
+    "adjudicate": passthrough_op(
+        "impact",
+        "File a commit's scanner matches by its impact rows (findings, not_affected, leads).",
+        "adjudicate",
+    ),
     "export": passthrough_op(
         "impact", "Export an advisory's recorded commit/package verdicts and evidence.", "export"
     ),

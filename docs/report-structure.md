@@ -259,50 +259,78 @@ are traust-contracts' own: the `finding.dependency` block, the
      `coverage_gaps` entry naming the missing lockfile, SBOM or build. It
      becomes a match once a deterministic source establishes the installed
      version.
-2. **Reachability: impact-analysis, single-commit mode.** For every match,
-   run:
+2. **Reachability and filing: `impact adjudicate`, single-commit mode.**
+   Record the commit's SBOM, then hand every scanner output to the
+   adjudicator. It does the join and the correlation deterministically, and
+   files each match by the table in step 3:
 
    ```bash
    python3 -m traust.cli impact sbom --repo-url <url> --sha <commit> [--branch <branch>]
-   python3 -m traust.cli impact analyze <ADVISORY> --repo-url <url> --sha <commit> [--branch <branch>] --scan
-   python3 -m traust.cli impact export <ADVISORY> --out <scratch-dir>/<advisory>-impact.json
+   python3 -m traust.cli impact adjudicate --repo-url <url> --sha <commit> [--branch <branch>] \
+       [--osv <osv.json>] [--grype <grype.json>] [--govulncheck <govulncheck.json>] \
+       --analyze --scan --out <scratch-dir>/<repo>-adjudication.json
    ```
 
    - `impact sbom` (no file argument) records the commit's manifest SBOM
      with its coverage, so Core holds the packages the analysis needs. Run
      it once per audited commit. If the commit already holds an SBOM given
      as a document, the command keeps that one and its coverage stays
-     unknown: a package absent from it is `inconclusive`, never
-     `not_imported`. File such a match at the published score and name the
-     coverage gap; never claim manifest coverage the commit doesn't have.
-   - Read the export row for this repository, commit, ecosystem, module and
-     installed version: its `classification` and `evidence`.
+     unknown: the adjudicator then files every match as a finding with gap
+     `coverage_unknown`, never claiming manifest coverage the commit
+     doesn't have.
+   - `--analyze --scan` runs `impact analyze` for the commit for every
+     matched advisory first, cloning the commit when its SBOMs leave a
+     package undecided. Pass the OSV pre-scan's `--out`, grype's JSON over
+     the commit's (or the image's) SBOM, and govulncheck's candidates,
+     whichever ran.
+   - **Copy its output; never re-judge it.** The one change you make is a
+     vendor elimination (step 3's vendor row), which the adjudicator can't
+     make yet: a finding it files may move to `not_affected` only on a
+     vendor not-affected statement or a fixed NVR in the tool data, cited in
+     the entry's `reference`. Move its `dependency` block without
+     `classification` (the contract refuses a vendor entry that carries
+     `affected`, `likely_affected`, `inconclusive` or `not_observed`); name
+     the impact row in the `rationale` as context. No other finding moves.
+     - Each `findings[]` entry is one finding at the published score. Its
+       `dependency` block goes on the finding verbatim. File it unverified
+       when `unverified` is true, name its `gap` in the description, cite
+       its `range_conflict` statements and `govulncheck_trace`, and cite
+       `core_finding_id` in `source_findings`.
+     - Each `not_affected[]` entry is the report's `not_affected` entry,
+       verbatim.
+     - Each `dependency_audit[]` lead is a `dependency_audit` entry with a
+       `coverage_gaps` entry naming its `reason`: no installed version, or
+       an advisory id, ecosystem or package the adjudicator couldn't read.
    - **A row counts only when its commit is the source the audited artifact
-     ships:** the audited repository's commit, or an image's `vcs-ref`. A
-     row for another commit, such as an RPM's upstream, is context only:
-     downstream patches and bundled archives change what ships, so it never
-     makes a match not affected.
+     ships:** the audited repository's commit, or an image's `vcs-ref`.
+     Adjudicate against that commit only. A row for another commit, such as
+     an RPM's upstream, is context only: downstream patches and bundled
+     archives change what ships, so it never makes a match not affected.
    - **`impact analyze` writes to Core:** it records an impact assessment
      and, for an `affected` row, files Core's own dependency finding,
      identified by repository, advisory and package. The report finding is
      that same finding: Core identifies a report finding whose `dependency`
      names a stored advisory by the same key (traust-core#547), so the two
      filings are two occurrences of one finding, rated from the occurrence
-     that carries CVSS. Cite the finding id in `source_findings`. Until a
-     Core with #547 is pinned, the same advisory and commit can appear under
-     both ids.
-   - The export is a scratch intermediate; never place it in the findings
-     tree.
-   - Record `deterministic_steps["impact-analysis"]` as `"ran"`, or
-     `"skipped: <reason>"` with a `coverage_gaps` entry. The advisories it
-     covered are the report's `dependency` blocks and `not_affected`
-     entries.
-3. **File by the evidence:**
+     that carries CVSS.
+   - The adjudication file is a scratch intermediate; never place it in the
+     findings tree.
+   - **Read its `status` and `analyzed`.** `complete` (exit 0): record
+     `deterministic_steps["impact-analysis"]` as `"ran"`. `degraded` (exit
+     3): an advisory's analysis didn't run; record `"degraded: <advisories>"`
+     with a `coverage_gaps` entry naming each `not analysed` advisory and its
+     reason. Their matches are still in `findings`, unverified, never clean:
+     the adjudicator never eliminates a match on what a failed analysis left
+     recorded. `not_analysed` (run without `--analyze`): the step didn't run
+     here; record `"skipped: <reason>"` with a coverage gap, never `"ran"`,
+     and file every match as the output files it.
+3. **File by the evidence.** The adjudicator applies this table; it is
+   stated here so a reader can check its output:
 
    | Evidence | Outcome |
    |---|---|
    | `classification: version_not_in_range` or `not_imported` | **Not affected** |
-   | A vendor not-affected statement for the shipped product, or a fixed NVR at or before the shipped NVR, in the tool data (grype's Red Hat security data, a VEX document impact-analysis recorded) | **Not affected** |
+   | A vendor not-affected statement for the shipped product, or a fixed NVR at or before the shipped NVR, in the tool data (grype's Red Hat security data, a VEX document impact-analysis recorded) | **Not affected**, by the audit: the adjudicator doesn't read vendor data yet, so cite the statement in `reference` (step 4) |
    | `classification: affected` | A finding at the published score, citing the row's evidence: its govulncheck trace when present, else what the row records (feature-pattern matches, for example) |
    | `classification: likely_affected`, `inconclusive`, or `not_observed` at any evidence level (govulncheck's "no call path" is evidence, not proof) | A finding at the published score, unverified, with the row's evidence attached |
    | Sources' ranges disagree for the installed version (a release-tag range against a Go-module range, for example) | A finding at the published score, unverified, citing both ranges |
