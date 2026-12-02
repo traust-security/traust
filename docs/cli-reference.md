@@ -456,7 +456,7 @@ deletes files. Run it with the checkout's installed dependency environment.
 ### Advisory inputs and sweep-generated analysis
 
 `impact adjudicate --repo-url <url> --sha <commit> [--osv FILE] [--grype FILE]
-[--govulncheck FILE] [--analyze [--scan]] [--out FILE]` joins one commit's scanner
+[--govulncheck FILE] [--analyze [--scan] | --read-only] [--out FILE]` joins one commit's scanner
 matches to its impact rows and files each by the dependency gate's table
 (docs/report-structure.md): `findings` (each with its `finding.dependency`
 block, gap, range statements and govulncheck trace), `not_affected` entries in
@@ -465,7 +465,10 @@ version, or an advisory id or package it couldn't read). `--analyze` runs
 `impact analyze` for the commit for every matched advisory first; without it,
 a match with no recorded analysis is a finding, never an elimination. Its
 `status` is `complete`, `not_analysed` (no `--analyze`) or `degraded` (exit 3:
-an advisory's analysis failed, and its matches stay findings).
+an advisory's analysis failed, and its matches stay findings). `--read-only`
+writes nothing to traust-core: it reads a commit Core already holds (and
+refuses one it doesn't, registering nothing), keeps no advisory it looks up,
+and refuses `--analyze` and `--scan`. `/vuln-scan` runs it this way.
 
 `impact find`, `package`, `symbols`, `analyze` and `sweep` accept repeatable
 `--advisory-file <osv.json>` inputs exported from OSV's per-ID endpoint.

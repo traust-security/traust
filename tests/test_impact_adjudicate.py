@@ -251,3 +251,55 @@ def test_a_failed_analysis_never_eliminates_on_what_was_recorded_before(
     assert (rc, doc["status"], doc["not_affected"]) == (3, "degraded", [])
     [finding] = doc["findings"]
     assert (finding["unverified"], finding["gap"]) == (True, "undetermined")
+
+
+def _store_counts(home: Path) -> tuple[int, int, bool]:
+    from traust_core.v1.repositories.contract import SqlTraustUnitOfWork
+
+    from traust.context import load
+
+    with SqlTraustUnitOfWork(load(home).database) as uow:
+        repo = uow.repositories.find_by_url(REPO)
+        refs = len(uow.repository_refs.list_for(repo.id)) if repo and repo.id else 0
+        return (
+            (1 if repo else 0),
+            refs,
+            uow.advisories.find_by_identifier(LODASH.identifier) is not None,
+        )
+
+
+def test_read_only_files_a_held_commits_matches_and_writes_nothing(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    before = _store_counts(home)
+    rc, doc = adjudicate(home, "--read-only", "--osv", str(osv(tmp_path, candidate("4.17.20"))))
+    assert (rc, doc["status"]) == (0, "not_analysed")
+    [finding] = doc["findings"]
+    assert finding["dependency"]["classification"] == "likely_affected"
+    assert _store_counts(home) == before == (1, 1, False)  # no repo, ref or advisory kept
+
+
+def test_read_only_never_registers_a_commit_core_does_not_hold(home: Path, tmp_path: Path) -> None:
+    rc, doc = adjudicate(home, "--read-only", "--osv", str(osv(tmp_path, candidate("4.17.20"))))
+    assert rc != 0 and doc == {}
+    assert _store_counts(home) == (0, 0, False)
+
+
+def test_read_only_refuses_to_analyse(home: Path, tmp_path: Path) -> None:
+    scans = str(osv(tmp_path, candidate("4.17.20")))
+    for flags in (["--analyze"], ["--analyze", "--scan"]):
+        with pytest.raises(SystemExit):
+            run(
+                impact.adjudicate,
+                home,
+                "--repo-url",
+                REPO,
+                "--sha",
+                SHA,
+                "--read-only",
+                "--osv",
+                scans,
+                *flags,
+            )

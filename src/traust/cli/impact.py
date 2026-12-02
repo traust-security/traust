@@ -376,8 +376,15 @@ def adjudicate(argv: list[str] | None = None) -> int:
         action="store_true",
         help="with --analyze: clone the commit when its SBOMs leave a package undecided",
     )
+    ap.add_argument(
+        "--read-only",
+        action="store_true",
+        help="write nothing: read a commit Core already holds, keep no advisory, run no analysis",
+    )
     ap.add_argument("-o", "--out", type=Path, help="write the JSON here instead of stdout")
     args = ap.parse_args(argv)
+    if args.read_only and (args.analyze or args.scan):
+        ap.error("--read-only writes nothing: --analyze and --scan record analyses")
     if args.scan and not args.analyze:
         ap.error("--scan runs the analysis tiers: give --analyze too")
     if not (args.osv or args.grype or args.govulncheck):
@@ -392,8 +399,15 @@ def adjudicate(argv: list[str] | None = None) -> int:
         services = core.services()
         exposure = services.exposure
         url = HttpsRepoUrl.parse(args.repo_url, core.config.forge_hosts)
-        repo = services.portfolio.register_repository(url, False)
-        ref_id = register_commit(services, repo.id, args.sha, args.branch).id
+        if args.read_only:
+            # read-only: the commit must already be Core's; it is never registered here
+            known = services.portfolio.find_repository(url)
+            if known is None or known.id is None:
+                raise NotFoundError(f"{url}: not in Core, so it has no impact rows to read")
+            ref_id = services.portfolio.inventory.find_ref(known.id, args.sha, args.branch).id
+        else:
+            repo = services.portfolio.register_repository(url, False)
+            ref_id = register_commit(services, repo.id, args.sha, args.branch).id
         matches, leads = exposure.scanner_matches(osv=osv, grype=grype, govulncheck=govulncheck)
         analyzed: list[dict[str, str]] = []
         if args.analyze:
@@ -412,7 +426,11 @@ def adjudicate(argv: list[str] | None = None) -> int:
                     print(f"checkout release failed: {e}", file=sys.stderr)
         failed = [a["advisory"] for a in analyzed if a["status"].startswith("not analysed")]
         report = exposure.adjudicate(
-            ref_id, matches, leads, unanalysed=[AdvisoryIdentifier(a) for a in failed]
+            ref_id,
+            matches,
+            leads,
+            unanalysed=[AdvisoryIdentifier(a) for a in failed],
+            read_only=args.read_only,
         )
         doc = _adjudication_doc(report, analyzed if args.analyze else None)
         degraded[0] = doc["status"] == "degraded"
