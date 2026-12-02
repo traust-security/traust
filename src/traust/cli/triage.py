@@ -122,8 +122,10 @@ def record(argv: list[str] | None = None) -> int:
             ).decisions
         return {
             "decisions": len(made),
+            # a machine not_affected has no auto-accept tier: it always awaits a person
             "awaiting_countersign": sum(
-                d.validity == "false_positive" and not d.auto_accept_tier for d in made
+                d.validity in ("false_positive", "not_affected") and not d.auto_accept_tier
+                for d in made
             ),
             "auto_accepted": sum(d.auto_accept_tier for d in made),
             "baseline_assessment_id": args.assessment_id,

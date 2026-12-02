@@ -606,7 +606,8 @@ symbol lists). It informs the verifiers, whose cited votes decide.
 
    | Bound impact row | Fields |
    |---|---|
-   | `classification: version_not_in_range` or `not_imported`, or a vendor not-affected statement / a shipped NVR at or past the fixed NVR | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
+   | `classification: version_not_in_range` or `not_imported` (the claim is wrong: the matched version or package isn't what ships) | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
+   | a vendor not-affected statement for this release, or a shipped NVR at or past the fixed NVR (the issue is real but doesn't apply here) | `verdict: not_affected`, `refute_reasons: []`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
 
 3. **Then the votes, counting only cited ones (Phase 3c).** The published
    score stands; triage's job is to try to disprove it. A vote counts when
@@ -614,6 +615,11 @@ symbol lists). It informs the verifiers, whose cited votes decide.
    tally rules to the counted votes:
    - a cited FALSE_POSITIVE outcome disproves the claim →
      `verdict: false_positive` with those votes' `refute_reasons`;
+   - a cited NOT_AFFECTED outcome shows the vulnerable code ships but this
+     build or deployment never reaches it, or a vendor statement covers this
+     release → `verdict: not_affected`, `severity: null`,
+     `exclusion_rule: null`, the rationale quoting the citation. The issue is
+     real, so never `false_positive`;
    - a cited HARDENING outcome shows the code ships but can't be exploited
      → `verdict: true_positive`, `kind: weakness`, `severity: null`,
      `exclusion_rule: "13"`;
@@ -1171,7 +1177,7 @@ verdict definitions below). Cite the rule number in your verdict.
 ────────────────────────────────────────────────────────────────────────
 VERDICT: your response MUST end with EXACTLY this block:
 
-  VERDICT: TRUE_POSITIVE | HARDENING | FALSE_POSITIVE | CANNOT_VERIFY
+  VERDICT: TRUE_POSITIVE | HARDENING | FALSE_POSITIVE | NOT_AFFECTED | CANNOT_VERIFY
   CONFIDENCE: <0-10>
   REFUTE_REASON: <one of: doesnt_exist, already_handled,
     implausible_trigger, intentional_behavior, misread_code, duplicate,
@@ -1209,6 +1215,15 @@ is right but not exploitable.
 FALSE_POSITIVE requires ANY of: unreachable from untrusted input;
 adequately protected on all paths; scanner misread the code; an exclusion
 rule other than 13 applies.
+
+NOT_AFFECTED (advisory-backed findings only, as *Advisory-backed findings*
+defines them: the finding carries `finding.dependency` or links an advisory
+by `finding.advisory_id`): the advisory is real and the vulnerable code
+ships, but this build or deployment never reaches it, or a vendor
+not-affected statement covers this release. Cite the file:line that
+proves it never runs here. Use REFUTE_REASON: n/a. For any other finding
+never use NOT_AFFECTED; for an advisory, an unreachable vulnerable function
+is NOT_AFFECTED, not FALSE_POSITIVE (the advisory itself is not wrong).
 
 CANNOT_VERIFY: static reasoning genuinely hit its limit (e.g. behavior
 depends on runtime configuration you cannot read, or the code path crosses
@@ -1331,10 +1346,13 @@ race/TOCTOU. FALSE_POSITIVE = the finding is wrong; HARDENING = right
 but not exploitable (incl. accurate CIS/STIG/Scorecard/SLSA benchmark
 deviations); never mark an accurate hardening gap FALSE_POSITIVE.
 Cited material missing/unreadable -> CANNOT_VERIFY, never FALSE_POSITIVE.
+NOT_AFFECTED (advisory-backed findings only) = the advisory is real but this
+build/deployment never reaches the vulnerable code (cite file:line) or a
+vendor statement covers this release; never for a non-advisory finding.
 {+ org rules from --fp-rules if any}
 
 End with EXACTLY:
-  VERDICT: TRUE_POSITIVE | HARDENING | FALSE_POSITIVE | CANNOT_VERIFY
+  VERDICT: TRUE_POSITIVE | HARDENING | FALSE_POSITIVE | NOT_AFFECTED | CANNOT_VERIFY
   CONFIDENCE: <0-10>
   REFUTE_REASON: <doesnt_exist|already_handled|implausible_trigger|
     intentional_behavior|misread_code|duplicate|not_actionable|n/a>
@@ -1401,7 +1419,9 @@ decide.
 Build:
 
 - `vote_breakdown`: `{"true_positive": x, "hardening": h,
-  "false_positive": y, "cannot_verify": z}`
+  "false_positive": y, "not_affected": a, "cannot_verify": z}`
+  (`not_affected` counts NOT_AFFECTED votes; only advisory-backed findings
+  get them)
 - `confidence`: mean CONFIDENCE across votes that agree with the majority,
   rounded to one decimal.
 - `exclusion_rule`: the modal EXCLUSION_RULE among FALSE_POSITIVE and
@@ -1418,7 +1438,7 @@ follows *Advisory-backed findings* (above Phase 2) — bound evidence first,
 then the votes as that section maps them.
 
 **Decide the final `verdict` and optional `kind`** (majority is computed
-over TRUE_POSITIVE / HARDENING / FALSE_POSITIVE votes; CANNOT_VERIFY votes
+over TRUE_POSITIVE / HARDENING / FALSE_POSITIVE / NOT_AFFECTED votes; CANNOT_VERIFY votes
 are excluded from the count; do not combine TRUE_POSITIVE and HARDENING
 votes into one side):
 - Majority TRUE_POSITIVE → `verdict: true_positive, kind: vulnerability`.
@@ -1686,7 +1706,7 @@ step 7). A Phase-3 `needs_manual_test`
 requirement survives ranking; no rank or kind alone resolves contested proof.
 
 For findings that did NOT reach Phase 4 (TP+weakness, `false_positive`,
-`undetermined`, `duplicate`): set `severity: null`, `severity_label: null`,
+`not_affected`, `undetermined`, `duplicate`): set `severity: null`, `severity_label: null`,
 `severity_alignment: null`, `preconditions: []`; `verify_verdict` stays
 `needs_manual_test` for `undetermined` or an existing manual-review
 requirement and is `null` for the rest. Weaknesses retain rule 13.
@@ -1743,7 +1763,7 @@ Then Bash:
 Order all findings by:
 1. Bucket: non-weakness `true_positive` (including omitted kind), then
    `true_positive` + `kind: weakness`, then `undetermined`, then
-   `duplicate`, then `false_positive`.
+   `duplicate`, then `not_affected`, then `false_positive`.
 2. Within non-weakness true positives: `severity` CRITICAL > HIGH > MEDIUM > LOW,
    then `confidence` descending, then `severity_alignment` descending (a
    `null` alignment, cleared by a 6b2 revert, sorts as 0), then `id`.
@@ -1816,6 +1836,7 @@ into confirmation or a false positive. Retain every existing summary key.
     "input_count": 0,
     "duplicates": 0,
     "false_positives": 0,
+    "not_affected": 0,
     "true_positives": 0,
     "hardening": 0,
     "undetermined": 0,
@@ -1843,7 +1864,7 @@ into confirmation or a false positive. Retain every existing summary key.
       "threat_match": "...|null",
       "rationale": "file:line-cited prose: reachability, protections, why each held or didn't; then ranking rationale",
       "recommendation": "input remediation guidance, carried through verbatim | null",
-      "vote_breakdown": {"true_positive": 0, "hardening": 0, "false_positive": 0, "cannot_verify": 0},
+      "vote_breakdown": {"true_positive": 0, "hardening": 0, "false_positive": 0, "not_affected": 0, "cannot_verify": 0},
       "refute_reasons": ["..."],
       "exclusion_rule": null,
       "first_links": ["file:line", "..."],
@@ -1985,7 +2006,10 @@ and known kind, never defaulting omitted kind); TP+weakness →
 auto-accepted only when ≥2 concurring FP votes with no dissent, a clean
 citation lint, confidence ≥ 8 and a low / informational claimed severity
 (a sample of auto-accepted ones goes to a person); everything else awaits
-human countersign. `undetermined`, and any confirmation marked
+human countersign. `not_affected` → `validity: not_affected` (a real issue
+that doesn't apply here), with the same bound evidence as a false positive
+but no auto-accept tier: a person always reviews a machine not_affected.
+`undetermined`, and any confirmation marked
 `needs_manual_test` (even with a known kind), become review items, not
 confirmation decisions; duplicates are covered by their canonical finding.
 New admission uses Core's canonical-write gate. Exact replay of an already
@@ -2039,7 +2063,7 @@ or request another intake merely because it is empty. Neither valid zero
 counts nor an admission gap proves the repository secure.
 
 ```
-Triage complete: {N} findings -> {T} non-weakness true positives, {G} confirmed weaknesses, {U} undetermined, {F} false positives, {D} duplicates.
+Triage complete: {N} findings -> {T} non-weakness true positives, {G} confirmed weaknesses, {U} undetermined, {F} false positives, {A} not affected, {D} duplicates.
 
   CRITICAL: {n} {title of top CRITICAL, owner_hint}
   HIGH:   {n}   {title of top HIGH, owner_hint}
