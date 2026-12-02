@@ -413,7 +413,8 @@ def adjudicate(argv: list[str] | None = None) -> int:
         if args.analyze:
             shared = _SharedCheckout(core, services)
             try:
-                for identifier in dict.fromkeys(m.advisory for m in matches):
+                # sorted: the output is byte-identical whatever order the scanners emitted
+                for identifier in sorted({m.advisory for m in matches}):
                     analyzed.append(
                         _analyze_one(core, services, identifier, ref_id, args.scan, shared)
                     )

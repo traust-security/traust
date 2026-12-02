@@ -342,3 +342,35 @@ def test_an_eliminated_match_names_its_advisorys_aliases_beside_the_entry() -> N
     assert set(entry) == {"dependency", "rationale"}  # copied verbatim into the contract's entry
     # a candidate naming the GHSA finds the CVE-named elimination
     assert doc["not_affected_aliases"] == {"CVE-2023-30861": ["GHSA-m2qf-hxjv-5gpq"]}
+
+
+def test_the_same_scans_in_any_order_emit_byte_identical_output(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # what the audits copy into a recorded report must be byte-stable across retries
+    _, scans = two_advisories_to_scan(home, tmp_path, monkeypatch)
+    doc = json.loads(scans.read_text())
+    doc["candidates"].append(candidate("4.0.0", "manifest-floor"))
+    assert adjudicate(home, "--osv", str(scans), "--analyze")[0] == 0  # analyses recorded once
+    outputs = []
+    for order in (doc["candidates"], list(reversed(doc["candidates"]))):
+        path = tmp_path / f"osv-{len(outputs)}.json"
+        path.write_text(json.dumps({**doc, "candidates": order}))
+        out = tmp_path / f"adj-{len(outputs)}.json"
+        assert adjudicate(home, "--osv", str(path), "-o", str(out))[0] == 0
+        outputs.append(out.read_bytes())
+    first, second = outputs
+    assert len(json.loads(first)["findings"]) == 2
+    assert first == second
+
+
+def test_analyses_run_in_advisory_order_whatever_order_the_scans_list_them(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, scans = two_advisories_to_scan(home, tmp_path, monkeypatch)
+    doc = json.loads(scans.read_text())
+    scans.write_text(json.dumps({**doc, "candidates": list(reversed(doc["candidates"]))}))
+    rc, out = adjudicate(home, "--osv", str(scans), "--analyze")
+    assert rc == 0
+    names = [a["advisory"] for a in out["analyzed"]]
+    assert names == sorted(names) and len(names) == 2
