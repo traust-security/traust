@@ -14,6 +14,8 @@ description: Triage a batch of raw security findings. Verify each is real,
   against a checkout at the source assessment's exact commit.
   A finding backed by a published CVE with a CVSS score keeps that score's
   band unless recorded evidence bound to the finding shows otherwise.
+  Cited changes to a finding's CVSS metrics are proposed as a challenged
+  vector, which Core scores; triage never states its score.
 argument-hint: "<assessment-id|findings-path> [--prepared-input] [--auto] [--votes N] [--repo PATH] [--fp-rules FILE] [--fresh] [--lease-generation N]"
 user-invocable: true
 metadata:
@@ -49,6 +51,8 @@ allowed-tools:
   - Bash(python3 *traust* -m traust.cli impact export:*)
   # the CVSS calculator door; only a vector matching the safe pattern (4b) is passed
   - Bash(python3 *traust* -m traust.cli reporting rate-cvss:*)
+  # builds a challenged vector from cited metric changes (4b); it never states a score
+  - Bash(python3 *traust* -m traust.cli reporting challenge-vector:*)
 ---
 
 # triage
@@ -579,7 +583,8 @@ supersedes the band triage writes. With no score at all, the finding is
 advisory-backed at `medium`, labelled unscored.
 
 **Evidence, not inference.** Triage may change an advisory-backed finding's
-verdict or kind, and propose a lower severity, only on evidence bound to
+verdict or kind, and challenge its vector (Environmental metrics, up or
+down), only on evidence bound to
 this finding, its commit, its dependency version and its environment:
 - a **bound impact row**: the Phase 2f export row for this repository,
   commit, advisory, `dependency.module` and `dependency.installed_version`
@@ -638,11 +643,12 @@ symbol lists). It informs the verifiers, whose cited votes decide.
    outcome is already `true_positive`. Ask mode never offers these
    findings. Exclusion rule 10 never applies.
 4. **Ranking (Phase 4):** `severity` is the advisory band. The ranker may
-   propose a CVSS Environmental vector whose every modified metric cites its
-   evidence (a code citation quoted in RANK_RATIONALE, or a bound row
-   field), in the rationale only. It never computes a score or band, and the
-   severity doesn't change until Core scores the vector with the CVSS
-   calculator and admits the decision (remediation plan step 7).
+   propose Environmental metrics over the published Base vector, up or down,
+   each citing its evidence (a code citation, or the bound impact row). 4b
+   writes them as the finding's `challenged_vector` (the published Base
+   vector stands; only Environmental metrics change). It never computes a
+   score or band, and the severity doesn't change until Core scores the
+   vector with the CVSS calculator and admits it (remediation plan step 7).
    `severity_label` is the advisory's vector and score verbatim. The
    precondition derivation, threat-model match, `mitigated` and
    `attacker_influence` are rationale only. `severity_alignment` is `null`;
@@ -653,7 +659,8 @@ symbol lists). It informs the verifiers, whose cited votes decide.
    band stands) and the artifact and summary are rebuilt before 6c. A
    citation the lint finds broken stops counting as
    evidence: re-apply this section to that finding (the vote no longer
-   counts; a proposed Environmental metric that rested on it is dropped). The 6c
+   counts; a challenged Environmental metric that rested on it is dropped
+   from the `challenged_vector`, 6b2). The 6c
    vote-majority warning is expected for these findings; leave the mapped
    outcome.
 6. **Output:** the triage schema requires `severity: null` on any verdict
@@ -1560,8 +1567,8 @@ enters this phase; `hardening[]` never does. Verification and severity are
 independent judgments; "this is real" must not inflate into "this is critical."
 
 **Advisory-backed findings** follow *Advisory-backed findings* (above
-Phase 2): `severity` is the advisory band, CRITICAL included; a cited
-Environmental vector is only a proposal in the rationale.
+Phase 2): `severity` is the advisory band, CRITICAL included; cited
+Environmental metrics are a `challenged_vector` proposal (4b), never a band.
 
 ### 4a. Ranking prompt
 
@@ -1602,16 +1609,20 @@ window, attacker position. Then state the minimum ACCESS LEVEL required
 STEP 2: The CVSS vector, by FIRST's definitions. Never write a score or a
 band; the orchestrator scores your vector with the CVSS calculator.
 If ADVISORY is not none: CVSS_VECTOR is the advisory's vector verbatim and
-SEVERITY_ALIGNMENT is null. You may propose a CVSS Environmental vector in
-RANK_RATIONALE, each modified metric with its evidence (a file:line you
-quote, or a bound impact-row field). Steps 2-4 inform only the rationale.
+SEVERITY_ALIGNMENT is null. Its Base metrics stand. You may change
+Environmental metrics only (CR, IR, AR and the modified Base metrics MAV,
+MAC, MPR, MUI, MS, MC, MI, MA; for 4.0 also MAT and MVC through MSA), each
+as a METRIC_CHANGES line citing a file:line you quote, or the bound
+impact-row in EVIDENCE as `impact_row <artifact_id> <module>@<version>`.
+Steps 2-4 otherwise inform only the rationale.
 Otherwise, check each Base metric of the claimed vector (AV, AC, PR, UI, S,
 C, I, A for 3.1) against FIRST's definition and the code. The preconditions
 and access level from STEP 1 are evidence for AV, AC, PR and UI, never a
 count that sets a band. Keep a metric unless you can quote a file:line that
 shows another value under FIRST's definition. A change may raise or lower
 the metric; list each one in METRIC_CHANGES as `<metric>: <from> -> <to>:
-<file:line> <quoted evidence>`. A metric the claim marks `unsettled` is the
+<file:line> <quoted evidence>`. A change never rests on KEV, EPSS, a vote or
+precondition count, or a threat-model match. A metric the claim marks `unsettled` is the
 first to test. When the claim has no vector, author one as an audit does:
 choose every Base metric by FIRST's definitions from the evidence you
 traced (the verifier's first_links, the code at the cited location, the
@@ -1659,6 +1670,7 @@ Respond with ONLY this block:
   CVSS_VECTOR: <the full vector you stand behind, by FIRST's definitions>
   METRIC_CHANGES:
   - <metric>: <from> -> <to>: <file:line> <quoted evidence>   (or: none)
+    (advisory-backed only, for a bound row: <metric>: <from> -> <to>: impact_row <artifact_id> <module>@<version>)
   THREAT_MATCH: <matched threat-model entry, or none>
   SEVERITY_ALIGNMENT: <-5..+5>
   VERIFY_VERDICT: <exploitable|mitigated|needs_manual_test>
@@ -1668,7 +1680,9 @@ Respond with ONLY this block:
 ### 4b. Merge
 
 For each confirmed finding, parse the block. A METRIC_CHANGES line that
-changes a claimed vector must quote a file:line in this checkout; drop it
+changes a claimed vector must quote a file:line in this checkout, or, for
+an advisory-backed finding only, name its 2f bound impact row (the row's
+`artifact_id`, `module` and `version`, all equal to the row's); drop it
 when it doesn't. A basis line for an authored vector (`none -> <value>`)
 may rest on the traced flow instead, and is kept. If it does quote a
 file:line, that quote must be in this checkout; if it isn't, the line is
@@ -1676,34 +1690,81 @@ dropped. Then set the vector by these rules; the ranker's CVSS_VECTOR is
 never scored as returned:
 - **Advisory-backed:** `severity` is the advisory band, and
   `severity_label` is the selected authority's vector and published score
-  verbatim, never recalculated. A cited Environmental proposal stays in the
-  rationale.
-- **With a claimed vector:** start from the claimed vector and apply only
-  the kept METRIC_CHANGES. Any other difference in CVSS_VECTOR is
-  discarded, and the rationale names it as uncited.
+  verbatim, never recalculated. The kept Environmental changes are the
+  finding's `challenged_vector` over that vector (below); a kept line that
+  changes a Base metric is dropped, since the published Base vector stands.
+- **With a claimed vector:** `severity` and `severity_label` stay the
+  claimed vector's: its calculator band, and the vector with its score. The
+  kept METRIC_CHANGES are the finding's `challenged_vector` over the claimed
+  vector (below). Any other difference in CVSS_VECTOR is discarded, and the
+  rationale names it as uncited.
 - **No claimed vector:** the ranker's authored vector, built from its
   METRIC_CHANGES basis lines (STEP 2). A metric with no basis line is the
-  reasonable worst case, marked unsettled.
+  reasonable worst case, marked unsettled. There is no vector for Core to
+  challenge, so it carries no `challenged_vector`.
 
-For a finding that isn't advisory-backed, score the vector built this way.
-The vector comes from scanner and model output, so it is untrusted: pass it
+For a finding that isn't advisory-backed, score the claimed vector, or the
+authored one when there is no claim. The vector comes from scanner and model
+output, so it is untrusted: pass it
 to the calculator only when it matches `^CVSS:(3\.0|3\.1|4\.0)(/[A-Z]{1,3}:[A-Za-z]{1,5})+$` (no quotes, spaces or shell
 metacharacters can match). Otherwise it is unscorable:
 `python3 -m traust.cli reporting rate-cvss --vector '<vector>'`. Set
-`severity` to its band and `severity_label` to the vector and its score. If
-the built vector is unscorable and the claimed vector matches and scores,
-use the claimed vector's band and say so. If nothing scores, `severity` is
+`severity` to its band and `severity_label` to the vector and its score.
+If nothing scores, `severity` is
 `medium` and `severity_label` is `unscored`, the rationale naming why, for
-a person. That is the same rule the audits use for an unscored advisory.
+a person, and no `challenged_vector` is proposed (Core has no vector to
+challenge). That is the same rule the audits use for an unscored advisory.
 An advisory-backed finding is never re-scored here. Attach
 `preconditions` (replacing any scanner-supplied list), `access_level`,
 `threat_match`, `severity_alignment`,
 `verify_verdict`, and append RANK_RATIONALE and the kept METRIC_CHANGES to
 `rationale` (separated by a blank line from the Phase-3 rationale). A
-changed metric is triage's challenge to the vector: Core scores it with
-the calculator and admits it only on that cited evidence (remediation plan
-step 7). A Phase-3 `needs_manual_test`
+Phase-3 `needs_manual_test`
 requirement survives ranking; no rank or kind alone resolves contested proof.
+
+**The challenged vector.** A changed metric is triage's challenge to the
+vector, up or down (CVSS plan D13): Core scores the proposed vector with
+its calculator and admits it only on the cited evidence (remediation plan
+step 7). Only a non-weakness `true_positive` with at least one kept change
+carries one. Write `./.triage-state/challenge-<id>.json`:
+
+```json
+{"producer": "triage",
+ "current": "<the claimed vector, or the selected authority's vector for an advisory-backed finding>",
+ "advisory": false,
+ "metrics": [
+   {"metric": "PR", "value": "H",
+    "rationale": "<one line tying the value to its evidence under FIRST's definition>",
+    "evidence": [{"kind": "citation", "citation": "<path>:<line>"}]}]}
+```
+
+`advisory` is `true` for an advisory-backed finding. A bound impact row is
+`{"kind": "impact_row", "impact_artifact": "<the 2f row's artifact_id>",
+"module": "<the row's module>", "installed_version": "<the row's version>"}`:
+the recorded artifact's UUID, never a path. Triage cites only these two
+kinds: never a validation step or a fuzz reproducer, and never KEV, EPSS, a
+vote or precondition count or a threat-model match. Each changed metric has
+its own entry and its own evidence; one metric's citation never covers
+another. Write no score, band or severity into it. Then Bash:
+
+```
+python3 -m traust.cli reporting challenge-vector ./.triage-state/challenge-<id>.json -o ./.triage-state/challenge-<id>.out.json
+```
+
+It applies the changes to `current`, writes the whole proposed vector in
+FIRST's metric order, and checks it as Core admits it: triage's evidence
+kinds only, Base metrics only without an advisory, Environmental metrics
+only over one, every changed metric listed, and a vector the calculator
+scores. On exit 0, set the finding's `challenged_vector` to the output
+verbatim. On exit 1 it says why on stderr: set no `challenged_vector` and
+name the reason in the rationale. Without admissible evidence, triage
+proposes no vector.
+
+The finding states no severity for the proposal: `severity` and
+`severity_label` stay the band and score of the vector it challenges, and
+the challenged vector carries no score (D9, D14, D16). At recording, Core
+applies a raise at once and holds a lowering for a person's countersign
+(D17); a proposal it refuses is logged and the verdict still records.
 
 For findings that did NOT reach Phase 4 (TP+weakness, `false_positive`,
 `not_affected`, `undetermined`, `duplicate`): set `severity: null`, `severity_label: null`,
@@ -1714,7 +1775,7 @@ requirement and is `null` for the rest. Weaknesses retain rule 13.
 **Checkpoint:** Write tool → `./.triage-state/_chunk.tmp`:
 
 ```json
-{"phase": 4, "context": {...}, "findings": [ {all findings with severity/severity_label/preconditions/access_level/threat_match/severity_alignment/verify_verdict} ]}
+{"phase": 4, "context": {...}, "findings": [ {all findings with severity/severity_label/preconditions/access_level/threat_match/severity_alignment/verify_verdict, and challenged_vector where 4b built one} ]}
 ```
 
 Then Bash:
@@ -1871,11 +1932,17 @@ into confirmation or a false positive. Retain every existing summary key.
       "duplicate_of": null,
       "absorbed": ["..."],
       "owner_hint": "...",
-      "missing_fields": ["..."]
+      "missing_fields": ["..."],
+      "challenged_vector": {"vector": "CVSS:3.1/...", "metrics": [{"metric": "PR", "value": "H", "rationale": "...", "evidence": [{"kind": "citation", "citation": "path:line"}]}]}
     }
   ]
 }
 ```
+
+`challenged_vector` appears only on a non-weakness `true_positive` whose 4b
+proposal `reporting challenge-vector` built, copied verbatim; omit it
+otherwise (never `null`). It carries no score, and the finding's `severity`
+stays the band of the vector it challenges.
 
 Every input finding appears exactly once (duplicates reference their
 canonical via `duplicate_of`). Do not silently drop anything. Do not print
@@ -1906,20 +1973,27 @@ concludes:
   set `verify_verdict: needs_manual_test`, and note the broken citation in
   the rationale — preserve its current action/backlog/undetermined bucket;
   a human re-checks the evidence, with no confirmation solely from kind.
-- **A broken citation behind a metric change (4b):** that change no longer
-  counts. Revert the metric to the claimed vector's value, or, with no
-  claimed vector, to the reasonable worst case marked unsettled. Re-score
-  as 4b does (only a vector matching `^CVSS:(3\.0|3\.1|4\.0)(/[A-Z]{1,3}:[A-Za-z]{1,5})+$`), update `severity` and
+- **A broken citation behind a challenged metric (4b):** that change no
+  longer counts. Remove the metric from the proposal and rebuild the
+  `challenged_vector` with `reporting challenge-vector` from the changes
+  left; with none left, or on exit 1, the finding carries no
+  `challenged_vector`. `severity` and `severity_label` don't move: they are
+  the challenged vector's, never the proposal's. Core lints the verdict
+  again at recording, and a verdict whose citations don't all resolve has
+  none counted, so it admits no citation-backed metric. Rebuild the summary
+  and run the check once more.
+- **A broken citation behind an authored vector's basis (no claimed
+  vector, 4b):** that metric takes the reasonable worst case, marked
+  unsettled. Re-score as 4b does (only a vector matching `^CVSS:(3\.0|3\.1|4\.0)(/[A-Z]{1,3}:[A-Za-z]{1,5})+$`), update `severity` and
   `severity_label`, set `severity_alignment` to `null` (it judged the
-  superseded vector), rebuild the summary, and run the check once more. For an
-  advisory-backed finding, drop the Environmental proposal that rested on
-  the citation from the rationale; its published label and band are never
-  re-scored.
+  superseded vector), rebuild the summary, and run the check once more.
 
 If the check errors, say so in the terminal summary and continue: the lint
 is an accelerator, never a prerequisite. A metric change, though, is never
-left unverified. When the lint can't run, revert every 4b change to a
-claimed vector, re-score as 4b does, and say so in each rationale. In an
+left unverified. When the lint can't run, drop every citation-backed metric
+from each `challenged_vector` and rebuild it from what is left (a bound
+impact row's metric stays; with nothing left the finding carries none), and
+say so in each rationale. In an
 authored vector for a finding with no claim, a metric whose basis rests on
 a file:line the lint couldn't check takes the reasonable worst case and is
 marked unsettled. A basis resting on the traced flow stays. Re-score as 4b
@@ -2024,6 +2098,14 @@ replacement assessments or a retry presented as admission. A genuinely
 empty batch after successful native admission, including canonical
 secure-code/container/RPM/vuln-scan recording, is not a missing-fingerprint error and
 retains the normal zero-decision contract.
+
+A non-weakness `true_positive` carrying a `challenged_vector`: Core lints its
+citations, binds each impact row to this finding, commit, advisory, module
+and installed version, scores the vector with its calculator, and admits it
+only when every changed metric is listed and its evidence verifies. A raise
+applies at once; a lowering waits for a person's countersign, who confirms
+the evidenced proposal and never types a severity (D17). A refused proposal
+is logged and the confirmation still records, at the published band.
 
 Retain the JSON receipt when validation follows. `baseline_assessment_id` is
 the actual input; each `records[]` item exposes the native recorded decision,

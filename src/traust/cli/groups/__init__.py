@@ -126,6 +126,7 @@ GROUPS: dict[str, dict[str, object]] = {
         "lint": reporting.LINT,
         "render": reporting.RENDER,
         "rate-cvss": reporting.RATE_CVSS,
+        "challenge-vector": reporting.CHALLENGE_VECTOR,
         "rate-threats": reporting.RATE_THREATS,
         "sarif": reporting.SARIF,
         "record": reporting.RECORD,

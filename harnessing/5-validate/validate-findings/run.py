@@ -88,6 +88,10 @@ def main(argv: list[str]) -> int:
     finding_assessments = (
         json.loads(args.finding_assessments.read_bytes()) if args.finding_assessments else None
     )
+    try:  # a contradictory assessment fails before anything touches the target
+        rp.check_assessments(finding_assessments)
+    except ValueError as error:
+        ap.error(str(error))
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
