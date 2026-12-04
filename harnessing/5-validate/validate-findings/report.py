@@ -13,8 +13,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from traust_core.v1 import contracts
-from traust_core.v1.errors import DocumentError
 from traust_core.v1.models.artifacts import ValidationArtifact
 
 if __package__:
@@ -109,19 +107,42 @@ def check_assessments(finding_assessments: dict[str, dict] | None) -> None:
         challenged = assessment.get("challenged_vector")
         if challenged is None:
             continue
-        try:
-            # the contract's own definition: a vector and its metrics, each citing a step id;
-            # a source citation, an impact row or a reproducer is another producer's evidence
-            contracts.validate("triage#/$defs/validation_challenged_vector", challenged)
-        except DocumentError as e:
+        # the shape the contract's `validation_challenged_vector` gives it, checked before
+        # anything runs; the written report is validated whole against the contract
+        if not _validation_challenge(challenged):
             raise ValueError(
-                f"a validation's challenged vector cites validation steps only: {e}"
-            ) from None
+                "a validation's challenged vector cites validation steps only: a vector and, per "
+                "changed metric, its `validation_step` evidence, each with a step id"
+            )
         if any((stated or {}).get(field) is not None for field in _STATED_BESIDE_A_VECTOR):
             raise ValueError(
                 "a challenged vector carries no severity proposal or score estimate beside it: "
                 "traust-core scores the vector"
             )
+
+
+def _validation_challenge(challenged: object) -> bool:
+    """A vector and one or more metrics, each citing one or more `validation_step` entries that
+    carry only a nonempty string step id: never a citation, an impact row or a reproducer."""
+    if not isinstance(challenged, dict) or not isinstance(challenged.get("vector"), str):
+        return False
+    metrics = challenged.get("metrics")
+    if not isinstance(metrics, list) or not metrics:
+        return False
+    for metric in metrics:
+        evidence = metric.get("evidence") if isinstance(metric, dict) else None
+        if not isinstance(evidence, list) or not evidence:
+            return False
+        for e in evidence:
+            if not isinstance(e, dict) or set(e) != {"kind", "step_id"}:
+                return False
+            if (
+                e["kind"] != "validation_step"
+                or not isinstance(e["step_id"], str)
+                or not e["step_id"]
+            ):
+                return False
+    return True
 
 
 def withdraw_unbound_challenges(
