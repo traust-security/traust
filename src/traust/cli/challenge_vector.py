@@ -2,9 +2,9 @@
 
 Triage, live validation and fuzzing may challenge a finding's CVSS vector, up or down (the
 contracts ``challenged_vector``; CVSS plan D13). The producer names each metric it changes, the
-new value, a one-line rationale and that metric's evidence. This door applies the changes to the
-vector they challenge, writes the whole proposed vector in FIRST's metric order, and checks the
-proposal the way traust-core will admit it:
+new value, a one-line rationale and that metric's evidence. This door asks core's reporting
+service to build the block from those changes applied to the vector they challenge, written in
+FIRST's metric order, checked the way traust-core will admit it:
 
 - the producer cites only its own evidence kinds (the contract's ``triage_challenged_vector``,
   ``validation_challenged_vector`` and ``fuzz_challenged_vector``): triage a source ``citation``
@@ -28,63 +28,39 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
-from traust_core.v1 import contracts
-from traust_core.v1.errors import DocumentError
-from traust_core.v1.models.artifacts import wrap
-from traust_core.v1.services.findings import challenge
+from traust_core.v1.errors import ValidationError
 
-# producer -> (the evidence kinds it may cite, its challenged-vector definition in the contract)
-PRODUCERS: dict[str, tuple[frozenset[str], str]] = {
-    "triage": (challenge.TRIAGE_EVIDENCE, "triage_challenged_vector"),
-    "validation": (challenge.VALIDATION_EVIDENCE, "validation_challenged_vector"),
-    "fuzz": (challenge.FUZZ_EVIDENCE, "fuzz_challenged_vector"),
-}
+from traust.context import load
+
+
+class _ReportingDoor(Protocol):
+    """Core's reporting service, which builds the block the way Core admits it."""
+
+    def challenged_vector(
+        self, producer: str, current: str, advisory: bool, metrics: list[dict[str, Any]]
+    ) -> dict[str, Any]: ...
 
 
 class Refused(ValueError):
     """A proposal this door won't build, and why."""
 
 
-def build(producer: str, current: str, advisory: bool, metrics: list[dict[str, Any]]) -> dict:
+def build(
+    reporting: _ReportingDoor,
+    producer: str,
+    current: str,
+    advisory: bool,
+    metrics: list[dict[str, Any]],
+) -> dict[str, Any]:
     """The contract's challenged-vector block for these cited changes to `current`, the vector
     the finding stands at (the selected authority's for an advisory-backed finding, else the
     finding's own). `Refused` when traust-core wouldn't admit it."""
-    if producer not in PRODUCERS:
-        raise Refused(f"unknown producer {producer!r}: one of {', '.join(sorted(PRODUCERS))}")
-    kinds, definition = PRODUCERS[producer]
-    if not isinstance(current, str) or (base := challenge.Vector.parse(current)) is None:
-        raise Refused("the finding has no CVSS vector to challenge")
-    if not isinstance(metrics, list) or not metrics:
-        raise Refused("no changed metric: nothing to propose")
-    proposed = dict(base.metrics)
-    for entry in metrics:
-        if not isinstance(entry, dict):
-            raise Refused("each changed metric is an object")
-        name, value = entry.get("metric"), entry.get("value")
-        if not isinstance(name, str) or not isinstance(value, str):
-            raise Refused("each changed metric names its metric and value")
-        proposed[name] = value
-    block = {"vector": str(challenge.Vector(base.prefix, proposed)), "metrics": metrics}
     try:
-        # the producer's own definition: its evidence kinds, no score, no band, no other field
-        contracts.validate(f"triage#/$defs/{definition}", block)
-        challenge.admit(
-            # the contract's own view of the block, as Core reads a recorded document
-            wrap(contracts.resolve("triage", {"$ref": f"#/$defs/{definition}"}), block, definition),
-            current=current,
-            advisory=advisory,
-            kinds=kinds,
-            verified=lambda evidence: True,  # binding is Core's check at recording
-        )
-    except (DocumentError, challenge.ChallengeRefused, ValueError) as refused:
+        return reporting.challenged_vector(producer, current, advisory, metrics)
+    except ValidationError as refused:
         raise Refused(str(refused)) from None
-    if producer == "fuzz":
-        cited = {(e["crasher"], e["sha256"]) for m in metrics for e in m["evidence"]}
-        if len(cited) != 1:
-            raise Refused("a crash's challenge cites that one crasher's reproducer, nothing else")
-    return block
 
 
 def _read(path: Path) -> dict:
@@ -119,7 +95,11 @@ def call(args: argparse.Namespace) -> int:
     try:
         spec = _read(args.proposal)
         block = build(
-            spec.get("producer"), spec.get("current"), spec["advisory"], spec.get("metrics")
+            load(args.config_home).reporting,
+            spec.get("producer"),
+            spec.get("current"),
+            spec["advisory"],
+            spec.get("metrics"),
         )
     except (OSError, ValueError) as e:  # Refused is a ValueError
         print(f"challenge-vector: not proposed: {e}", file=sys.stderr)
