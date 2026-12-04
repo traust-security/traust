@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic commit + push for one remediate-finding patch (followup
-# ask E, 2026-11-02).
+# Deterministic commit + push for one remediate-finding patch.
 #
 # The agent that wrote the patch never runs a mutating git command: after
 # Phase 4 the worktree holds uncommitted changes and nothing else. This
@@ -9,7 +8,7 @@
 #
 #   commit  snapshot the worktree's FILES (.git excluded) onto a
 #          fresh clone at the recorded pre-agent base commit, then commit
-#          under a fixed machine identity.
+#          under the deployment's machine identity.
 #   push    push the reviewed fix commit from that clone to the fix branch on
 #          the private fork, refusing unless the clone still holds exactly it.
 #   discard remove a clone this script created without pushing it (a Phase 5b
@@ -17,9 +16,9 @@
 #
 # Why a fresh clone rather than committing in the worktree: the worktree's
 # .git is agent-adjacent and shared with core's mirror, and hostile target
-# build/test code is documented (assessment 2026-07-31 C2) to plant
-# executable git configuration there. Committing would run git against
-# that .git. The same isolation SCI's worker applies: the clone is created
+# build/test code can plant executable git configuration there. Committing
+# would run git against that .git.
+# The clone is created
 # by this script in an unpredictable mktemp path, with system/global git
 # config ignored (GIT_CONFIG_GLOBAL/SYSTEM=/dev/null — no url.*.insteadOf
 # rewrites, no clean/smudge filters, no ambient hooks) and hooks disabled,
@@ -28,12 +27,13 @@
 # done with python3 so no image needs another tool). The base commit is re-verified by sha after checkout, so the
 # clone is exactly the audited tree plus the snapshot.
 #
-# Committer identity — FIXED, deliberately not any person:
-#   sci-remediation <sci-remediation@localhost>
-# A machine identity distinct from every human committer (and from SCI's
-# `sci-worker`, a different lane) so pushed fixes are attributable to the
-# harness, never to a person. Signing is disabled for the same reason: the
-# identity owns no key (`commit.gpgsign=false`).
+# Committer identity — a machine, never a person: `<committer> <<committer>@localhost>`,
+# where <committer> is what core's `traust remediation prepare <work-item>` names
+# (traust.yaml `remediation.committer`, core's default `traust-remediation`). The script
+# asks core itself; the agent never supplies the name, so hostile finding text can't steer
+# the commit onto another identity. Only a name ending in `-remediation` is accepted and the
+# email is derived. Signing is disabled for the same reason: the identity owns no key
+# (`commit.gpgsign=false`).
 #
 # `commit` runs before Phase 5, not at push time, because `assemble`
 # builds the report (patch diff, files changed, fork.fix_commit) from
@@ -42,7 +42,7 @@
 # Phase 6 pushes.
 #
 # Usage:
-#   push_fix.sh commit <worktree> <audited-sha> <clone-source> <message-file> [<removals-file>]
+#   push_fix.sh commit --work-item <id> <worktree> <audited-sha> <clone-source> <message-file> [<removals-file>]
 #   push_fix.sh push   <fix-clone> <fork-url> <fix-branch> <fix-commit>
 #   push_fix.sh discard <fix-clone>
 #
@@ -76,11 +76,6 @@
 # `commit`; pushed/fix_commit for `push`). Logs go to stderr.
 
 set -euo pipefail
-
-# Fixed machine committer — see header. Not overridable: a configurable
-# identity could be pointed at a person's name/email.
-COMMITTER_NAME="sci-remediation"
-COMMITTER_EMAIL="sci-remediation@localhost"
 
 # Env-reading credential helper (the skill's Phase 6 shape): the empty
 # `-c credential.helper=` clears the list first, so this is the only
@@ -234,7 +229,7 @@ remove_partial_clone() {
 }
 
 usage() {
-  echo "usage: push_fix.sh commit <worktree> <audited-sha> <clone-source> <message-file> [<removals-file>]" >&2
+  echo "usage: push_fix.sh commit --work-item <id> <worktree> <audited-sha> <clone-source> <message-file> [<removals-file>]" >&2
   echo "       push_fix.sh push <fix-clone> <fork-url> <fix-branch> <fix-commit>" >&2
   echo "       push_fix.sh discard <fix-clone>" >&2
   exit 1
@@ -244,6 +239,22 @@ usage() {
 MODE="$1"; shift
 
 # ---------------------------------------------------------------- commit ----
+# The machine committer — see header: core names it for the work item; lowercase, ending in
+# -remediation, email derived.
+committer() {
+  local wi="$1" name
+  [[ "$wi" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+    || { echo "[push_fix] --work-item must be a work item id: '$wi'" >&2; exit 2; }
+  name="$(python3 -m traust.cli remediation prepare "$wi" \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["committer"])')" \
+    || { echo "[push_fix] core named no committer for work item $wi" >&2; exit 2; }
+  case "$name" in
+    *[!a-z0-9-]* | -* | "") echo "[push_fix] core's committer must be lowercase letters, digits and dashes: '$name'" >&2; exit 2 ;;
+    *-remediation) COMMITTER_NAME="$name"; COMMITTER_EMAIL="$name@localhost" ;;
+    *) echo "[push_fix] core's committer must end in -remediation (a machine identity): '$name'" >&2; exit 2 ;;
+  esac
+}
+
 do_commit() {
   local WORKTREE="${1:?}" SHA="${2:?}" CLONE_SRC="${3:?}" MSG="${4:?}" REMOVALS="${5:-}"
   local CLONE PDIR HEAD_REV STAGED_REMOVALS=0 SEEN_REMOVALS="" path
@@ -476,7 +487,9 @@ do_discard() {
 }
 
 case "$MODE" in
-  commit) [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || usage; do_commit "$@";;
+  commit) [ "${1:-}" = --work-item ] && [ "$#" -ge 2 ] || usage
+          committer "$2"; shift 2
+          [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || usage; do_commit "$@";;
   push)   [ $# -eq 4 ] || usage; do_push "$@";;
   discard) [ $# -eq 1 ] || usage; do_discard "$@";;
   *)      usage;;

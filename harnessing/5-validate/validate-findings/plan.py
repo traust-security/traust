@@ -1177,7 +1177,7 @@ def build_plan(
             key=lambda f: (SEV_ORDER.get(f.severity, 9), -(f.confidence or 0)),
         )
         for f in order:
-            if f.triage_verdict == "false_positive":
+            if f.triage_verdict in ("false_positive", "not_affected"):
                 steps.append(
                     Step(
                         id=sid(),
@@ -1185,7 +1185,7 @@ def build_plan(
                         adapter="k8s",
                         verb="noop",
                         finding_ref=f.id,
-                        skip="triage-false-positive",
+                        skip=f"triage-{f.triage_verdict.replace('_', '-')}",
                         summary=f.title,
                     )
                 )

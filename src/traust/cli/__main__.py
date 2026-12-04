@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from traust.cli.groups import GROUPS
 from traust.context import add_config_home_arg
+from traust.paths import HarnessPayloadMissing
 
 
 def _split(argv: list[str] | None) -> tuple[str | None, str | None, list[str]]:
@@ -36,6 +37,15 @@ def _print_top_help() -> None:
     lines.append("")
     lines.append("Run traust <group> <op> --help for per-command flags.")
     print("\n".join(lines))
+
+
+def _call(spec: object, args: argparse.Namespace | SimpleNamespace) -> int:
+    # A wheel install without its harness payload: say what is missing, not a traceback.
+    try:
+        return spec.call(args)  # type: ignore[attr-defined]
+    except HarnessPayloadMissing as e:
+        print(f"traust: {e}", file=sys.stderr)
+        return 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         pre_args, tool_argv = pre.parse_known_args(rest)
         args = SimpleNamespace(config_home=pre_args.config_home, argv=tool_argv)
         # The module owns its own argparse; forwarding argv needs no deployment config.
-        return spec.call(args)
+        return _call(spec, args)
 
     ap = argparse.ArgumentParser(
         prog=f"traust {group} {op}",
@@ -75,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     add_config_home_arg(ap)
     spec.add_args(ap)
-    return spec.call(ap.parse_args(rest))
+    return _call(spec, ap.parse_args(rest))
 
 
 if __name__ == "__main__":
