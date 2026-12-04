@@ -127,6 +127,10 @@ def call(args: argparse.Namespace) -> int:
     text = json.dumps(block, indent=2)
     if args.out is None:
         print(text)
-    else:
+        return 0
+    try:
         args.out.write_text(text + "\n", encoding="utf-8")
+    except OSError as e:
+        print(f"challenge-vector: cannot write {args.out}: {e.strerror or e}", file=sys.stderr)
+        return 1
     return 0

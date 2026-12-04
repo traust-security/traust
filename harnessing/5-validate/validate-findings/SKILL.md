@@ -246,7 +246,9 @@ and the claimed vector and score, with no `proposal`,
 `demonstrated_score_estimate` or `delta`. traust-core scores the vector
 with its calculator (D9, D14, D16). `report.py` refuses a contradicting
 assessment before anything runs, and withdraws a challenge whose finding
-didn't end `confirmed` or that cites a step not run for it, listing each
+didn't end `confirmed`, or that cites a step other than one of its own primary
+attempts that confirmed in this run (never glue, a skip or a refuted or
+inconclusive attempt), listing each
 under `metadata.additional.validation_producer.challenges_withdrawn`. At
 recording, Core applies an admitted raise at once and holds a lowering for
 a person's countersign (D17); without a challenged vector the existing

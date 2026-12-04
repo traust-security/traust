@@ -135,6 +135,12 @@ def test_the_door_writes_the_block_or_nothing(tmp_path: Path, capsys) -> None:
     rc, out = _cli(tmp_path, {**spec, "metrics": [changed("I", "H", STEP)]})
     assert rc == 1 and not out.exists()
     assert "not proposed" in capsys.readouterr().err
+    # an output path it can't write is a refusal, not a traceback
+    unwritable = Namespace(proposal=tmp_path / "proposal.json", out=tmp_path / "missing/block.json")
+    (tmp_path / "proposal.json").write_text(
+        json.dumps({**spec, "metrics": [changed("I", "H", CITE)]})
+    )
+    assert call(unwritable) == 1 and "cannot write" in capsys.readouterr().err
     # a stated score or band is never input, and `advisory` must be stated
     for bad in ({**spec, "score": 9.1, "metrics": []}, {"producer": "triage", "current": HIGH}):
         rc, out = _cli(tmp_path, bad)
@@ -144,7 +150,9 @@ def test_the_door_writes_the_block_or_nothing(tmp_path: Path, capsys) -> None:
 # --- the validation emitter ---------------------------------------------------------------
 
 
-def _report(verdict: str, assessment: dict):
+def _report(verdict: str, assessment: dict, extra: tuple[tuple[str, str, str], ...] = ()):
+    """A report of one finding whose step-001 ended `verdict`, plus `extra` steps of the same
+    finding as (step id, verb, verdict)."""
     from adapters import StepResult
     from ingest import Finding, Normalized
     from report import build_validation_json, render_markdown
@@ -169,7 +177,20 @@ def _report(verdict: str, assessment: dict):
                 verdict=verdict,
                 observed="success",
                 finding_ref="f001",
-            )
+            ),
+            *(
+                StepResult(
+                    step_id=step_id,
+                    adapter="k8s",
+                    verb=verb,
+                    target={},
+                    classification="safe",
+                    verdict=step_verdict,
+                    observed="",
+                    finding_ref="f001",
+                )
+                for step_id, verb, step_verdict in extra
+            ),
         ],
         [],
         [],
@@ -196,7 +217,7 @@ def test_a_confirmed_finding_carries_its_step_cited_challenge() -> None:
     [
         ("refuted", "step-001", "not confirmed"),
         ("inconclusive", "step-001", "not confirmed"),
-        ("confirmed", "step-999", "not run for this finding"),
+        ("confirmed", "step-999", "didn't confirm this finding"),
     ],
 )
 def test_a_challenge_the_run_does_not_support_is_withdrawn(verdict, step, why) -> None:
@@ -206,6 +227,50 @@ def test_a_challenge_the_run_does_not_support_is_withdrawn(verdict, step, why) -
     assert "challenged_vector" not in finding
     [withdrawn] = doc["metadata"]["additional"]["validation_producer"]["challenges_withdrawn"]
     assert withdrawn["planner_id"] == "f001" and why in withdrawn["reason"]
+
+
+@pytest.mark.parametrize(
+    ("step", "verb", "verdict"),
+    [
+        ("step-002", "glue", "confirmed"),  # chain glue drives nothing
+        ("step-002", "noop", "not_attempted"),  # a skip observed nothing
+        ("step-002", "get", "refuted"),  # a refuted attempt demonstrated nothing
+        ("step-002", "get", "inconclusive"),
+    ],
+)
+def test_a_challenge_citing_a_step_that_confirmed_nothing_is_withdrawn(step, verb, verdict) -> None:
+    """Another step confirms the finding; the cited one didn't demonstrate the metric."""
+    block = build("validation", HIGH, False, [changed("PR", "H", {**STEP, "step_id": step})])
+    doc, _ = _report("confirmed", {"challenged_vector": block}, ((step, verb, verdict),))
+    [finding] = doc["validated_findings"]
+    assert finding["verdict"] == "confirmed" and "challenged_vector" not in finding
+    [withdrawn] = doc["metadata"]["additional"]["validation_producer"]["challenges_withdrawn"]
+    assert step in withdrawn["reason"]
+
+
+@pytest.mark.parametrize(
+    "challenged",
+    [
+        {"vector": LOWERED, "metrics": [changed("PR", "H", {"kind": "validation_step"})]},
+        {"vector": LOWERED, "metrics": [changed("PR", "H", {**STEP, "step_id": ""})]},
+        {"vector": LOWERED, "metrics": [changed("PR", "H", {**STEP, "step_id": 7})]},
+        {"vector": LOWERED, "metrics": []},
+        "CVSS:3.1/AV:N",
+    ],
+)
+def test_a_malformed_challenge_is_refused_before_anything_runs(challenged) -> None:
+    from report import check_assessments
+
+    with pytest.raises(ValueError, match="validation steps only"):
+        check_assessments({"f001": {"challenged_vector": challenged}})
+
+
+@pytest.mark.parametrize("stated", ["medium", ["proposal"], 4.9])
+def test_severity_validation_is_an_object(stated) -> None:
+    from report import check_assessments
+
+    with pytest.raises(ValueError, match="severity_validation is an object"):
+        check_assessments({"f001": {"severity_validation": stated}})
 
 
 @pytest.mark.parametrize(

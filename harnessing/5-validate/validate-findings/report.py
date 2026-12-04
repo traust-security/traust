@@ -13,6 +13,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from traust_core.v1 import contracts
+from traust_core.v1.errors import DocumentError
 from traust_core.v1.models.artifacts import ValidationArtifact
 
 if __package__:
@@ -101,42 +103,47 @@ def check_assessments(finding_assessments: dict[str, dict] | None) -> None:
                 "finding assessments may only supply grades, review proposals and a challenged "
                 "vector"
             )
+        stated = assessment.get("severity_validation")
+        if stated is not None and not isinstance(stated, dict):
+            raise ValueError("severity_validation is an object")
         challenged = assessment.get("challenged_vector")
         if challenged is None:
             continue
-        metrics = challenged.get("metrics") if isinstance(challenged, dict) else None
-        if not isinstance(metrics, list) or not metrics:
-            raise ValueError("a challenged vector lists each metric it changes")
-        for metric in metrics:
-            evidence = metric.get("evidence") if isinstance(metric, dict) else None
-            if not isinstance(evidence, list) or not evidence:
-                raise ValueError("each challenged metric cites a validation step")
-            if any(not isinstance(e, dict) or e.get("kind") != "validation_step" for e in evidence):
-                # a source citation, an impact row or a reproducer is another producer's evidence
-                raise ValueError("a validation's challenged vector cites validation steps only")
-        stated = assessment.get("severity_validation") or {}
-        if any(stated.get(field) is not None for field in _STATED_BESIDE_A_VECTOR):
+        try:
+            # the contract's own definition: a vector and its metrics, each citing a step id;
+            # a source citation, an impact row or a reproducer is another producer's evidence
+            contracts.validate("triage#/$defs/validation_challenged_vector", challenged)
+        except DocumentError as e:
+            raise ValueError(
+                f"a validation's challenged vector cites validation steps only: {e}"
+            ) from None
+        if any((stated or {}).get(field) is not None for field in _STATED_BESIDE_A_VECTOR):
             raise ValueError(
                 "a challenged vector carries no severity proposal or score estimate beside it: "
                 "traust-core scores the vector"
             )
 
 
-def withdraw_unbound_challenges(validated: dict[str, dict]) -> list[dict]:
+def withdraw_unbound_challenges(
+    validated: dict[str, dict], demonstrated: dict[str, set[str]]
+) -> list[dict]:
     """Drop a challenged vector this run gives no admissible evidence for, and say why: only a
     confirmed finding carries one (traust-core admits it on a confirmation only), and each cited
-    step must be one of that finding's own steps in this run."""
+    step must be one that demonstrated it (`demonstrated`: per planner id, the finding's own
+    primary attempts in this run that confirmed, never glue, a skip or a refuted attempt)."""
     withdrawn = []
     for planner_id, vf in validated.items():
         challenged = vf.get("challenged_vector")
         if challenged is None:
             continue
-        steps = {step.get("step_id") for step in vf["steps"]} - {None}
+        steps = demonstrated.get(planner_id, set())
         cited = {e["step_id"] for m in challenged["metrics"] for e in m["evidence"]}
         if vf["verdict"] != "confirmed":
             reason = f"the finding is {vf['verdict']}, not confirmed"
-        elif unbound := sorted(str(s) for s in cited - steps):
-            reason = f"cites step(s) not run for this finding: {', '.join(unbound)}"
+        elif unbound := sorted(cited - steps):
+            reason = (
+                f"cites step(s) that didn't confirm this finding in this run: {', '.join(unbound)}"
+            )
         else:
             continue
         del vf["challenged_vector"]
@@ -239,6 +246,7 @@ def build_validation_json(
             "evidence_grade": None,
             **(finding_assessments or {}).get(f.id, {}),
         }
+    demonstrated: dict[str, set[str]] = {}
     for r in results:
         if not r.finding_ref or r.finding_ref not in validated:
             continue
@@ -266,7 +274,10 @@ def build_validation_json(
                 vf["not_attempted_reason"] = reason
             continue
 
-        # Real attempt — apply precedence among primary steps only.
+        # Real attempt — apply precedence among primary steps only. A step demonstrates a
+        # challenged metric only when it is one of these and itself confirmed.
+        if r.verdict == "confirmed" and r.step_id is not None and verb not in SKIP_VERBS:
+            demonstrated.setdefault(r.finding_ref, set()).add(r.step_id)
         if prec.get(r.verdict, 5) < prec.get(vf["verdict"], 5):
             vf["verdict"] = r.verdict
             vf["observed_impact"] = r.observed
@@ -291,7 +302,7 @@ def build_validation_json(
             vf["verdict"] = "inconclusive"
             vf["soundness_flag"] = flag
 
-    withdrawn = withdraw_unbound_challenges(validated)
+    withdrawn = withdraw_unbound_challenges(validated, demonstrated)
 
     # by_verdict counts rolled-up findings, not individual steps.
     # Also bucket not_attempted by skip_reason category so the report
