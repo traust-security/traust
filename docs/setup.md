@@ -38,6 +38,16 @@ warning the run carries on past. Flags for CI: `--yes --config-home DIR
 --toolchain PROFILE` (`--no-toolchain`, `--no-profile-write`, `--force` also
 available). The full contract: [config/README.md](../config/README.md).
 
+### Custom Opengrep rules
+
+Follow [Custom Opengrep rules](custom-opengrep-rules.md) for a copy/paste rule and
+fixture, automatic native validation/tests through the mandatory
+`sweep intake-rules` publisher, and `locations.opengrep_adopter_rules` configuration.
+Reviewed accepted packs add to baseline/supplement coverage in both default facts
+scans and registered Opengrep scanner/audit artifacts. Facts may explicitly
+degrade; registered artifacts fail typed rather than hide refused or incomplete
+configured coverage. Language-inapplicable rules are normal skips.
+
 ### Official product documentation
 
 Register a product in the record store first (`traust products add`; `traust products list`
@@ -105,7 +115,10 @@ git clone "$FORGE/progress-tracker.git"        # metrics tree (name is the deplo
 cd traust && uv sync
 ```
 
-No `uv`? `pip install --require-hashes -r requirements.lock`.
+Use `uv sync` for the harness installation: it applies the single source pin in
+`pyproject.toml`. Plain `pip install .` does not apply `[tool.uv.sources]`;
+`requirements.lock` installs auxiliary Python dependencies, not the pinned harness
+and Core stack.
 
 `uv sync` installs `traust-core` at the commit selected in `pyproject.toml` and
 resolved in `uv.lock`. Contracts and ledger come through core's pins, rather than
@@ -138,6 +151,7 @@ them when given an unknown name.
 ./scripts/install-toolchain.sh --all                      # every profile
 python3 -m traust.cli admin toolchain setup --profile secure-code-audit   # same, via the CLI
 python3 -m traust.cli admin toolchain doctor --profile secure-code-audit  # verify
+python3 -m traust.cli admin toolchain setup --tool opengrep             # only the pinned binary
 ```
 
 Binaries download straight from each project's own upstream release at the
@@ -149,6 +163,11 @@ with `HARNESS_BIN_DIR`); `--dry-run` previews. macOS and Linux. `doctor` exits
 0 when every tool for the profile is installed at the pinned version with its
 databases populated, 1 with a per-tool diagnostic otherwise; `/drift-watch`
 (`traust dashboard view freshness`) shows the same readiness on demand.
+
+Single-tool `setup --tool opengrep` reads the installed Core tool pin and invokes the
+verified installer without loading deployment configuration, feeds or a database. It can
+bootstrap rule validation even when `traust.yaml` is missing or invalid. Profile setup,
+`doctor` and `fetch-dbs` still load the deployment context they require.
 
 traust-core runs only the binaries `traust.yaml` grants under
 `process.allowed_binaries`. Impact analysis needs `syft` (commit SBOMs), plus
@@ -250,20 +269,62 @@ does not install them, and continuous operations do not keep them current.
 A missing binary or database is `status: failed`, exit 2 (osv-scanner
 itself exits 127 with an empty, clean-looking result in that case; the
 adapter reads that as a failure). Coverage differs from the API: offline
-osv-scanner reports no Go standard-library advisories (measured on a real
-Go checkout, 2026-10-20: 73 of the API's 122 candidates, the gap all `stdlib` but 3), so
-run govulncheck, which carries its own database, for Go. The other OSV
+osv-scanner reports no Go standard-library advisories, so run govulncheck,
+which carries its own database, for Go. The other OSV
 consumers query the API and do not run air-gapped: the fleet sweep
 (`dependency-watch`) writes a `failed` worklist and exits 2, and advisory
 fetches (`traust impact find` / `symbols` / `document`, the CVE-replay
 monitor) report their lookups as failed.
 
-### NVD: an optional API key
+### Container images (CI, platform worker, air gap)
+
+For CI pipelines, platform worker pods, or air-gapped environments, use the
+container images instead of the install script. External tooling and the
+traust Python stack are **two separate images**, so a pin advance (weekly at
+most) never forces a rebuild of the Python layer, and vice versa:
+
+| Image | Contains | Tag |
+|---|---|---|
+| `traust-toolchain` | Pinned scanner binaries only (traust-core's shipped `external-tools.yaml`): opengrep, gitleaks, syft, grype, cosign, govulncheck, skopeo, yara, pip-audit (in its own isolated Python environment). No traust Python stack, no vulnerability databases. | `toolchain-<pin-set hash>` (`scripts/containerfile-build-args.py --pin-hash`) |
+| `traust-runtime` | `FROM traust-toolchain` by digest, plus traust-core/traust at the Git SHAs pinned in `pyproject.toml`/`uv.lock` and traust-engine as a separate tool install (`TRAUST_ENGINE_SHA` in `Containerfile.runtime`), and the harness skill data (`harnessing/`, `config/`, `docs/`). | the commit, plus the toolchain hash it was built on (labels `traust.commit`, `traust.toolchain-hash`) |
+
+**No vulnerability database ships in either image.** For offline scans, mount
+databases kept current by the deployment, for example under
+`/feeds/tool-dbs/<tool>/`. Set `GRYPE_DB_CACHE_DIR=/feeds/tool-dbs/grype` and
+`GRYPE_DB_AUTO_UPDATE=false` for grype; direct govulncheck invocations take
+`-db file:///feeds/tool-dbs/govulncheck`. The core-based scanner registration
+does not automatically wire `locations.feeds_cache` or `FEEDS_CACHE_DIR` into
+these tools. The caller must configure the database and verify it is usable
+before scanning: grype fails on an empty database, but govulncheck can silently
+report zero findings against an empty local database. osv-scanner
+is installed in neither image: an air-gapped deployment
+extends `traust-toolchain` with osv-scanner and its offline database
+([Air-gapped OSV scanning](#air-gapped-osv-scanning)).
+
+The runtime build fetches Python packages at the commit SHAs in
+`pyproject.toml`/`uv.lock`; sibling repositories are not required. Scanner
+versions and the pin-set hash come from traust-core's shipped `external-tools.yaml`.
+
+```bash
+./scripts/build-toolchain-image.sh                      # both images, tagged by pin hash / commit
+./scripts/build-toolchain-image.sh --tools-only          # traust-toolchain only, e.g. to publish a pin advance
+./scripts/build-toolchain-image.sh --tag <registry>/traust-runtime:<tag>
+./scripts/build-toolchain-image.sh --tools-tag <registry>/traust-toolchain:<tag>
+
+podman run --rm -v "$PWD":/workspace:Z traust-runtime:latest \
+  admin toolchain doctor --profile secure-code-audit
+```
+
+
+### NVD: an API key (free; set it for continuous operations)
 
 NVD's CVE API answers about 5 requests per 30 seconds without a key and about 50 with
-one. A key is optional: without it, traust queries NVD keyless, and nothing warns. To use
-one, [request an NVD API key](https://nvd.nist.gov/developers/request-an-api-key). Then
-name the environment variable that holds it in `traust.yaml`:
+one. A key is optional: without it, traust queries NVD keyless, and nothing warns.
+
+**Set one for continuous operations.** The daily `feeds_cache` run asks NVD for every CVE
+that any finding names, so a keyless deployment with a few thousand linked CVEs spends
+hours on NVD alone. Keys are free: [request an NVD API key](https://nvd.nist.gov/developers/request-an-api-key).
+Then name the environment variable that holds it in `traust.yaml`:
 
 ```yaml
 feeds:

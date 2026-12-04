@@ -1,5 +1,5 @@
-# Lint and unit tests on every PR, in the merge queue, and after each merge to development
-# or main. Mirrors the Makefile (`make lint`, `make test`).
+# Lint and unit tests on every PR, in the merge queue,
+# and after each merge to development or main.
 name: CI
 
 on:

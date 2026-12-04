@@ -17,13 +17,14 @@ allowed-tools:
   - Bash(python3 *traust* -m traust.cli reporting validate:*)
   - Bash(python3 *traust* -m traust_engine.reporting.render:*)
   - Bash(python3 *traust* -m traust.cli cloud-config record:*)
-  # Confinement added 2026-07-31 (P1 gate rework — the
-  # widened S1 privilege tokens made this skill's missing
-  # allowlist visible; assessment root-cause 3). Never
-  # widen to a bare interpreter — scope scripts individually.
+  # Never widen to a bare interpreter — scope scripts individually.
 ---
 
 # Cloud Config Audit — Checkov-Backed IaC Assessment (Declared Layer)
+
+For a scheduled run, take `--lease-generation N` from the session invocation
+(before interpreting positional inputs). Keep the inherited `TRAUST_RUN_ID` and pass
+that exact N to record; never look it up again. Omit the flag in standalone runs.
 
 > **Paths.** `analysis-results/…` and `progress-tracker/…` in this skill are the
 > default workspace layout. They resolve through `locations:` in `traust.yaml` in
@@ -136,8 +137,8 @@ never add, remove, or reword facts.
    disagreement ⇒ `needs_review`.
 
    **Known engine false-positive classes (checkov 3.3.6).** These
-   policy-logic gaps recur across the portfolio (Phase-0 sweep,
-   2026-07; upstream drafts in [UPSTREAM-ISSUES.md](UPSTREAM-ISSUES.md)).
+   policy-logic gaps recur across the portfolio (upstream drafts in
+   [UPSTREAM-ISSUES.md](UPSTREAM-ISSUES.md)).
    Each is still suppress-with-evidence: cite the exact file/attribute
    that proves the secure configuration in the suppression rationale,
    never suppress on class membership alone.
@@ -230,7 +231,7 @@ never add, remove, or reword facts.
 ### Findings integration
 
 - Confirmed critical/high findings enter the standard flow (`python3 -m
-  traust.cli cloud-config record <target>-cloud-config-audit.json --repo-url
+  traust.cli cloud-config record [--lease-generation N] <target>-cloud-config-audit.json --repo-url
   <metadata.repository> --sha <target_head> [--branch <scanned branch>]` records the audit, every finding
   and its disposition as a decision): cross-file
   via `/track-findings` disposition events and `/file-security-defect`
@@ -246,11 +247,9 @@ never add, remove, or reword facts.
 
 ## Known limitations
 
-- **Weak Bicep parsing (checkov 3.3.6) — transpile fallback
-  (intake-complete 2026-07-29).** The bicep framework's parser fails
-  on a large share of real-world Bicep (observed: 82/188 Bicep files
-  on ARO-HCP, Phase-0 sweep 2026-07). The runner now recovers these
-  automatically: parse-failed `.bicep` files are transpiled with the
+- **Weak Bicep parsing (checkov 3.3.6) — transpile fallback.** The bicep
+  framework's parser fails on a large share of real-world Bicep. The runner
+  recovers parse-failed `.bicep` files automatically by transpiling with the
   **pinned `bicep` CLI** (`BICEP_VERSION` in traust-engine's
   `adapters/cloud_config.py`;
   MIT, intake row in `docs/external-dependencies.md`) using
@@ -258,8 +257,7 @@ never add, remove, or reword facts.
   modules are never fetched, and a file that needs them stays a gap —
   then re-scanned through the arm framework. Fact paths cite the
   source `.bicep`; **line ranges refer to the generated ARM
-  template** (recorded in `notes.bicep_transpile_fallback`). Live
-  validation: 71/75 ARO-HCP parse failures recovered. When the pinned
+  template** (recorded in `notes.bicep_transpile_fallback`). When the pinned
   CLI is absent the fallback is skipped with a note and the files
   stay loud NOT-ASSESSED gaps (install: docs/requirements.md).
   Upstream parser draft: [UPSTREAM-ISSUES.md](UPSTREAM-ISSUES.md).
@@ -288,8 +286,7 @@ never add, remove, or reword facts.
 
 After this skill's report/artifact is written, declare the run's spend
 against the target so `estimate_scan` can calibrate per-skill cost
-models (contract: docs/model-routing.md; analysis:
-progress-tracker/metrics/estimate-calibration-analysis.md §F5):
+models (contract: docs/model-routing.md):
 
 ```bash
 python3 -m traust.cli registry models spend --skill cloud-config-audit \

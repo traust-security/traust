@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from traust_core.v1.context import Context
-from traust_core.v1.context.tool_reports import opengrep_report
+from traust_core.v1.context.tool_reports import opengrep_quality_report, opengrep_report
 from traust_core.v1.context.tools import load_rule_allowlist
 from traust_core.v1.errors import (
+    ConfigError,
     DeploymentConfigMissing,
     NotFoundError,
     TraustError,
@@ -456,6 +458,71 @@ def call_propose(args) -> int:
         return 0 if verdict.admitted else 1
 
     return _door(call)
+
+
+def add_check_rules_args(ap) -> None:
+    ap.add_argument("rules", nargs="+", type=Path, help="local rule files or pack directories")
+    ap.add_argument("--opengrep", default="opengrep", help="Opengrep binary")
+    ap.add_argument("--timeout", type=int, default=300, help="timeout per native quality command")
+
+
+def call_check_rules(args) -> int:
+    def call() -> int:
+        result = opengrep_quality_report(
+            load(args.config_home), args.rules, timeout=args.timeout, binary=args.opengrep
+        )
+        print(json.dumps({"passed": result.passed, **result.model_dump(mode="json")}, indent=2))
+        return 0 if result.passed else 1
+
+    return _door(call)
+
+
+CHECK_RULES = OpSpec(
+    add_args=add_check_rules_args,
+    call=call_check_rules,
+    help="require native Opengrep validation and strict positive/negative fixture tests",
+)
+
+
+def add_intake_rules_args(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("sources", nargs="+", help="local rules or HTTPS Git sources pinned to a SHA")
+    ap.add_argument(
+        "--into", required=True, type=Path, help="new accepted-pack directory (never overwritten)"
+    )
+    ap.add_argument("--opengrep", default="opengrep", help="Opengrep binary")
+    ap.add_argument("--timeout", type=int, default=300, help="native quality time budget seconds")
+
+
+def call_intake_rules(args: argparse.Namespace) -> int:
+    def call() -> int:
+        from traust_core.v1.context import tool_reports
+
+        try:
+            intake_opengrep_rules = tool_reports.intake_opengrep_rules
+        except AttributeError as e:
+            raise ConfigError(
+                "installed traust-core lacks intake_opengrep_rules; "
+                "install a traust-core version with rule intake support"
+            ) from e
+
+        report = intake_opengrep_rules(
+            load(args.config_home),
+            args.sources,
+            args.into,
+            timeout=args.timeout,
+            binary=args.opengrep,
+        )
+        print(json.dumps(report, indent=2))
+        return 0 if report["admitted"] else 1
+
+    return _door(call)
+
+
+INTAKE_RULES = OpSpec(
+    add_args=add_intake_rules_args,
+    call=call_intake_rules,
+    help="check and publish an additive Opengrep pack without activating it",
+)
 
 
 COLLECT = OpSpec(

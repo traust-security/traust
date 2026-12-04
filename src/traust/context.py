@@ -29,6 +29,7 @@ from traust.paths import (
     HARNESSING_DIR,
     OPENGREP_RULES_DIR,
     SECURITY_PACK_DIR,
+    require_harness_payload,
     skill_dir,
 )
 
@@ -40,6 +41,11 @@ MODEL_REGISTRY = "model-registry.yaml"
 _ATTACK = HARNESSING_DIR / "attack-coverage" / "tables"
 ATTACK_TABLES = (_ATTACK / "attack-techniques.json", _ATTACK / "attack-mapping.json")
 ATLAS_TABLE = _ATTACK / "atlas-techniques.json"  # the pinned MITRE ATLAS release
+#: What load() always reads from the harness payload at startup: checked first, so a partial
+#: payload fails with one message naming every missing piece instead of at the first read. The
+#: bundled opengrep rules and gitleaks config are checked only when the deployment uses them.
+STARTUP_FILES = (*ATTACK_TABLES, ATLAS_TABLE, SLA_POLICY)
+STARTUP_SKILLS = ("pqc-readiness",)
 
 # ---------------------------------------------------------------------------
 # Sanctioned environment overrides — read ONLY in this module, never in consumers.
@@ -79,6 +85,10 @@ ATLAS_TABLE = _ATTACK / "atlas-techniques.json"  # the pinned MITRE ATLAS releas
 # TRAUST_OIDC_CLIENT_SECRET
 #   A service account's client secret for ``traust auth service-account`` when no
 #   ``--client-secret-file`` is given. Consumed by :func:`oidc_client_secret`.
+#
+# TRAUST_RECORDER_TOKEN_FILE
+#   Owner-only machine bearer file selected by a claim worker instead of the interactive
+#   credential store. Only its pathname, never the bearer, is passed to child processes.
 #
 # HARNESS_INTERNAL_VOCABULARY
 #   The organization vocabulary the pre-publication scrub (``traust admin scan-internal-refs``)
@@ -133,6 +143,10 @@ def load(
     (``traust compliance docs``). PQC prescans use the skill's pinned scanner and rules; loading
     the app neither runs the scanner nor grants permission to execute it.
     """
+    _guarded(
+        "harness payload",
+        lambda: require_harness_payload(files=STARTUP_FILES, skills=STARTUP_SKILLS),
+    )
     home = resolve_config_home(config_home)
     core = _guarded(CONFIG_FILE, lambda: Context(_with_bundled_rules(Config.from_home(home))))
     if (
@@ -146,7 +160,7 @@ def load(
         core.config = core.config.model_copy(update={"locations": effective})
     _guarded("ATT&CK catalog", lambda: core.register_attack_catalog(*ATTACK_TABLES))
     _guarded("ATLAS catalog", lambda: core.register_atlas_catalog(ATLAS_TABLE))
-    _guarded("SLA policy", lambda: core.register_default_sla_policy(SLA_POLICY))
+    core.register_default_sla_policy(SLA_POLICY)
     if sla_policy is not None:
         _guarded("SLA policy", lambda: core.register_sla_policy(sla_policy))
     if home is not None and (home / MODEL_REGISTRY).is_file():
@@ -162,6 +176,15 @@ def load(
         adapter_version="1.4.0",
         scan_commit="be5c760adb7d1d4d99e39d35d87d2956079db76e",
     )
+    bundled = {
+        "files": (GITLEAKS_CONFIG,)
+        if core.config.locations.gitleaks_config == str(GITLEAKS_CONFIG)
+        else (),
+        "dirs": (OPENGREP_RULES_DIR,)
+        if rule_pack is None and not core.config.locations.opengrep_rules
+        else (),
+    }
+    _guarded("harness payload", lambda: require_harness_payload(**bundled))
     pack, pack_version = (
         (rule_pack, f"local:{rule_pack}") if rule_pack else _rule_pack(core.config.locations)
     )
@@ -215,16 +238,30 @@ def _register_spend(core: Context, registry: Path, invoices: Path | None) -> Non
 
 
 def load_caller(core: Context) -> Principal:
-    """Who is calling: the stored login (``traust auth``), verified by core's identity service."""
+    """Verify the claim process's credential or, outside a claim, the stored login."""
     if core.identity is None:
         raise ConfigError(
             "no identity: section in traust.yaml; a solo install adds"
             " `identity: {trust_local: true}` to accept its own `traust auth local` tokens"
         )
+    if (path := os.environ.get("TRAUST_RECORDER_TOKEN_FILE")) is not None:
+        token = Path(path).read_text(encoding="utf-8").strip()
+        caller = core.identity.authenticate(Credential(token=token))
+        if not caller.is_verified_machine():
+            raise AuthenticationError("the worker credential must belong to a verified machine")
+        return caller
     login = core.credentials.load()
     if login is None:
         raise AuthenticationError("not logged in: run `traust auth login` or `traust auth local`")
     return core.identity.authenticate(Credential(token=login.grant.access_token))
+
+
+def load_recorder(core: Context) -> Principal:
+    """The verified machine recording a leased order, never the operator's authority."""
+    caller = load_caller(core)
+    if not caller.is_verified_machine():
+        raise AuthenticationError("order recording requires a verified machine identity")
+    return caller
 
 
 def oidc_client_secret() -> str | None:

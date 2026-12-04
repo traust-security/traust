@@ -8,6 +8,10 @@ metadata:
 
 # Fuzz Harnesses
 
+For a scheduled run, take `--lease-generation N` from the session invocation
+(before interpreting positional inputs). Keep the inherited `TRAUST_RUN_ID` and pass
+that exact N to record; never look it up again. Omit the flag in standalone runs.
+
 > **Paths.** `analysis-results/…` and `progress-tracker/…` in this skill are the
 > default workspace layout. They resolve through `locations:` in `traust.yaml` in
 > `$TRAUST_CONFIG_HOME` (`docs/setup.md`, Storage locations); substitute your
@@ -200,7 +204,7 @@ For each crasher:
    commit:
 
    ```bash
-   traust reporting record <fuzz-report.json> --kind fuzz \
+   traust reporting record [--lease-generation N] <fuzz-report.json> --kind fuzz \
        --repo-url <repository-URL> --sha <target commit>
    ```
 
@@ -210,6 +214,38 @@ For each crasher:
    finding; otherwise intake mints a new one. The
    baseline audit report is never written (gate A15), and recording the same
    report again adds no finding.
+
+   **A challenged vector (CVSS plan D13).** A crasher that confirms an
+   existing finding (`finding_id` set) may challenge that finding's CVSS
+   vector, up or down, when the crash itself demonstrates a metric value
+   the vector doesn't have: for example, a deterministic panic or hang of
+   the code the finding names shows its availability impact. Each changed
+   metric cites this crasher's own reproducer, `{"kind": "fuzz_reproducer",
+   "crasher": "<crashers[].id>", "sha256": "<its reproducer.sha256>"}`, and
+   nothing else: never a source `file:line` (a fuzz report records against
+   no checkout to verify one in), another crasher, KEV or EPSS. A metric the
+   reproducer doesn't show (how an attacker reaches the input, the
+   privileges needed) is not challenged. For a finding with no advisory the
+   proposal corrects Base metrics; for an advisory-backed one only
+   Environmental metrics change over the selected authority's vector. Build
+   the block:
+
+   ```bash
+   python3 -m traust.cli reporting challenge-vector <proposal.json> -o <block.json>
+   ```
+
+   with `{"producer": "fuzz", "current": "<the finding's vector, or the
+   selected authority's>", "advisory": true|false, "metrics": [{"metric",
+   "value", "rationale", "evidence": [<fuzz_reproducer>]}]}`. On exit 0, set
+   the crasher's `challenged_vector` to the output verbatim; on exit 1
+   propose nothing. A crasher that mints a new finding (no `finding_id`)
+   carries none. The block holds no score, and the crasher states no
+   severity for it: `severity_proposal`, which the contract requires, stays
+   the calculator band of the vector being challenged (`reporting rate-cvss
+   --vector`), never the proposal's. At recording, traust-core admits the
+   vector only when every metric cites this crasher and its reproducer's
+   digest, scores it with its calculator, applies a raise at once and holds
+   a lowering for a person's countersign (D17).
 
    A fuzz crasher is evidence class 1 because the triggering input is kept, so
    the claim is replayable. The converse is the part that gets misread: a
@@ -260,8 +296,7 @@ is not modified (gate A15).
 
 After this skill's report/artifact is written, declare the run's spend
 against the target so `estimate_scan` can calibrate per-skill cost
-models (contract: docs/model-routing.md; analysis:
-progress-tracker/metrics/estimate-calibration-analysis.md §F5):
+models (contract: docs/model-routing.md):
 
 ```bash
 python3 -m traust.cli registry models spend --skill create-fuzzing \

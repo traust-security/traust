@@ -895,10 +895,9 @@ class TestFindChains:
         # unauthenticated fallback entry should not satisfy cluster-admin precondition
         assert len(chains) == 0
 
-    def test_false_positive_excluded(self):
-        f1 = Finding(
-            id="F1", title="FP", severity="high", cwes=["CWE-269"], triage_verdict="false_positive"
-        )
+    @pytest.mark.parametrize("verdict", ["false_positive", "not_affected"])
+    def test_false_positive_excluded(self, verdict):
+        f1 = Finding(id="F1", title="FP", severity="high", cwes=["CWE-269"], triage_verdict=verdict)
         tm = ThreatModel(
             entry_points=[
                 {"name": "API", "trust_boundary": "unauthenticated", "reachable_assets": []}
@@ -1150,6 +1149,14 @@ class TestBuildPlan:
         steps, _ = build_plan(n, scope, chained=False, novel=False)
         fp = [s for s in steps if s.finding_ref == "F2"]
         assert all(s.technique == "skip" for s in fp)
+
+    def test_not_affected_skipped_with_its_own_reason(self, simple_inputs):
+        n, scope = simple_inputs
+        n.findings[1].triage_verdict = "not_affected"
+        steps, _ = build_plan(n, scope, chained=False, novel=False)
+        skipped = [s for s in steps if s.finding_ref == "F2"]
+        assert skipped and all(s.technique == "skip" for s in skipped)
+        assert {s.skip for s in skipped} == {"triage-not-affected"}
 
     def test_novel_placeholder(self, simple_inputs):
         n, scope = simple_inputs
@@ -1927,3 +1934,17 @@ class TestHarnessVersion:
         v = harness_version()
         assert isinstance(v, str)
         assert len(v) >= 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "category"),
+    [
+        ("triage-false-positive", "triage_fp"),
+        ("triage-not-affected", "triage_not_affected"),
+        ("something-else", "other"),
+    ],
+)
+def test_each_triage_refutation_skip_is_its_own_not_attempted_category(reason, category):
+    from report import not_attempted_category
+
+    assert not_attempted_category(reason) == category

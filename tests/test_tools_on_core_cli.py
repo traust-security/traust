@@ -3,18 +3,21 @@ tool doors: exit codes, the safe-exec bypass and the doctor."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import stat
 import struct
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from traust_core.v1.context import tool_reports
 
 from traust.cli import toolchain
-from traust.cli.groups import adapters, util
+from traust.cli.groups import adapters, sweep, util
 
 
 @pytest.fixture
@@ -36,6 +39,7 @@ def opengrep_args(target: Path, **kw) -> SimpleNamespace:
         "config_home": None,
         "target": str(target),
         "rules": [],
+        "add_rules": [],
         "out": str(target.parent / "og.json"),
         "timeout": 60,
         "rule_allow": None,
@@ -63,15 +67,238 @@ def test_opengrep_refusals_keep_their_exit_codes(
     assert message in capsys.readouterr().err
 
 
-def test_opengrep_without_json_or_in_time_is_exit_1(tmp_path: Path, bindir: Path, capsys) -> None:
+@pytest.mark.parametrize(
+    ("refused", "skipped", "errors", "outcome"),
+    [
+        ([{"source": "two"}], [], [], "degraded"),
+        ([], [{"rule_id": "other-language", "check": "language"}], [], "succeeded"),
+        ([], [], [{"type": "PartialParsing", "message": "target parse warning"}], "degraded"),
+        ([], [], [{"type": "ParseError", "message": "target parse warning"}], "degraded"),
+        ([], [], [{"type": "Timeout", "message": "target timeout warning"}], "degraded"),
+    ],
+)
+def test_opengrep_preserves_additive_receipts_and_healthy_facts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    refused: list[dict],
+    skipped: list[dict],
+    errors: list[dict],
+    outcome: str,
+) -> None:
+    parser = argparse.ArgumentParser()
+    adapters.add_opengrep_args(parser)
+    args = parser.parse_args([str(tmp_path), "--add-rules", "one", "--add-rules", "two"])
+    assert args.add_rules == ["one", "two"]
+    with pytest.raises(SystemExit):
+        parser.parse_args([str(tmp_path), "--rules", "replace", "--add-rules", "one"])
+    monkeypatch.setattr(adapters.shutil, "which", lambda _: "/test/opengrep")
+    monkeypatch.setattr(adapters, "load", lambda _: object())
+
+    def report(_ctx, _target, _rules, **options):
+        assert options["add_rules"] == ["one", "two"]
+        return {
+            "facts": [
+                {"severity_hint": "low", "rule_id": "baseline", "origin": "baseline"},
+                {"severity_hint": "low", "rule_id": "healthy-extra", "origin": "additive:one"},
+            ],
+            "errors": errors,
+            "stats": {"files_scanned": 1, "skipped_rules": 0},
+            "rules": [{"source": "baseline"}],
+            "outcome": outcome,
+            "additive_rules": {"refused": refused, "skipped": skipped},
+        }
+
+    monkeypatch.setattr(adapters, "opengrep_report", report)
+    out = tmp_path / "scan.json"
+    assert adapters.call_opengrep(opengrep_args(tmp_path, add_rules=args.add_rules, out=out)) == 0
+    diagnostic = capsys.readouterr().err
+    assert ("WARNING: degraded" in diagnostic) == bool(refused)
+    written = json.loads(out.read_text())
+    assert [(fact["rule_id"], fact["origin"]) for fact in written["facts"]] == [
+        ("baseline", "baseline"),
+        ("healthy-extra", "additive:one"),
+    ]
+    assert written["additive_rules"] == {"refused": refused, "skipped": skipped}
+    assert written["errors"] == errors
+    assert written["outcome"] == outcome
+
+
+def test_intake_emits_receipts_and_fails_when_any_rule_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = argparse.ArgumentParser()
+    sweep.add_intake_rules_args(parser)
+    args = parser.parse_args(["adopter", "--into", "accepted"])
+    args.config_home = None
+    monkeypatch.setattr(sweep, "load", lambda _: object())
+    receipts = {
+        "admitted": False,
+        "applied": [],
+        "refused": [{"rule_id": "a-rule", "check": "test"}],
+    }
+
+    def report(_ctx, sources, destination, **_options):
+        assert sources == ["adopter"]
+        assert destination == Path("accepted")
+        return receipts
+
+    monkeypatch.setattr(tool_reports, "intake_opengrep_rules", report)
+    assert sweep.call_intake_rules(args) == 1
+    assert json.loads(capsys.readouterr().out) == receipts
+
+
+def test_intake_requires_a_new_destination() -> None:
+    parser = argparse.ArgumentParser()
+    sweep.add_intake_rules_args(parser)
+    with pytest.raises(SystemExit) as error:
+        parser.parse_args(["adopter"])
+    assert error.value.code == 2
+
+
+def test_intake_success_is_reported_only_for_admitted_publication(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = argparse.ArgumentParser()
+    sweep.add_intake_rules_args(parser)
+    args = parser.parse_args(["adopter", "--into", "accepted"])
+    args.config_home = None
+    monkeypatch.setattr(sweep, "load", lambda _: object())
+    receipts = {
+        "admitted": True,
+        "destination": "accepted",
+        "applied": [{"rule_id": "a-rule"}],
+        "refused": [],
+        "quality_checks": [],
+    }
+    monkeypatch.setattr(tool_reports, "intake_opengrep_rules", lambda *_args, **_kwargs: receipts)
+    assert sweep.call_intake_rules(args) == 0
+    assert json.loads(capsys.readouterr().out) == receipts
+
+
+@pytest.mark.parametrize("error_type", [ImportError, AttributeError])
+def test_intake_does_not_translate_unrelated_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]
+) -> None:
+    parser = argparse.ArgumentParser()
+    sweep.add_intake_rules_args(parser)
+    destination = tmp_path / "accepted"
+    args = parser.parse_args(["adopter", "--into", str(destination)])
+    args.config_home = None
+    monkeypatch.setattr(sweep, "load", lambda _: object())
+    error = error_type("unrelated intake implementation failure")
+
+    def report(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(tool_reports, "intake_opengrep_rules", report)
+    with pytest.raises(error_type) as raised:
+        sweep.call_intake_rules(args)
+    assert raised.value is error
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "exit_code"),
+    [
+        (["--help"], 0),
+        (["adapters", "opengrep", "--help"], 0),
+        (["sweep", "intake-rules", "--help"], 0),
+        (["sweep", "intake-rules", "draft", "--into", "accepted"], 2),
+    ],
+)
+def test_missing_intake_api_does_not_break_unrelated_cli_startup(
+    tmp_path: Path, arguments: list[str], exit_code: int
+) -> None:
+    repo = Path(__file__).resolve().parents[1]
+    env = {
+        **os.environ,
+        "HARNESS_ROOT": str(repo),
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, (str(repo / "src"), os.environ.get("PYTHONPATH")))
+        ),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from traust_core.v1.context import tool_reports\n"
+            "del tool_reports.intake_opengrep_rules\n"
+            "from traust.cli.__main__ import main\n"
+            "raise SystemExit(main(sys.argv[1:]))\n",
+            *arguments,
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == exit_code, result.stderr
+    if exit_code:
+        assert result.stderr.startswith("ERROR: ")
+        assert "installed traust-core lacks" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert "ImportError" not in result.stderr
+        assert not result.stdout
+        assert "intake_opengrep_rules" in result.stderr
+        assert not (tmp_path / "accepted").exists()
+    else:
+        assert "usage: traust" in result.stdout
+        assert not result.stderr
+
+
+@pytest.mark.parametrize(
+    ("failure", "category"),
+    [
+        ("invalid-output", "invalid_output"),
+        ("timeout", "scan_timeout"),
+        ("abnormal-exit", "opengrep_failed"),
+    ],
+)
+def test_opengrep_process_failures_are_observable_without_writing_a_report(
+    tmp_path: Path, bindir: Path, capsys: pytest.CaptureFixture[str], failure: str, category: str
+) -> None:
     target = tmp_path / "repo"
     target.mkdir()
-    fake(bindir, "opengrep", "print('not json')")
-    assert adapters.call_opengrep(opengrep_args(target, rules=[str(target)])) == 1
-    assert "opengrep produced no JSON" in capsys.readouterr().err
-    fake(bindir, "opengrep", "import time; time.sleep(5)")
-    assert adapters.call_opengrep(opengrep_args(target, rules=[str(target)], timeout=1)) == 1
-    assert "opengrep timed out after 1s" in capsys.readouterr().err
+    (target / "app.py").write_text("dangerous(value)\n")
+    rule = tmp_path / "transport.yaml"
+    rule.write_text(
+        "rules:\n  - id: transport-check\n    languages: [python]\n"
+        "    severity: ERROR\n    message: Unsafe call\n    pattern: dangerous($X)\n"
+    )
+    rule.with_suffix(".py").write_text(
+        "# ruleid: transport-check\ndangerous(value)\n# ok: transport-check\nsafe(value)\n"
+    )
+    native_receipts = """#!/bin/sh
+case "$1" in
+  --version) printf '1.25.0\\n'; exit 0 ;;
+  validate) exit 0 ;;
+  test)
+    for root do :; done
+    config=$(find "$root" -type f -name '*.yaml' -print -quit)
+    fixture="${config%.yaml}.py"
+    printf '{"results":{"%s":{"checks":{"transport-check":{"passed":true,"errors":[],"matches":{"%s":{"expected_lines":[2],"reported_lines":[2]}}}}}},"fixtest_results":{},"config_missing_tests":[],"config_missing_fixtests":[],"config_with_errors":[]}\\n' "$config" "$fixture"
+    exit 0 ;;
+esac
+printf 'PRIVATE_ENGINE_DETAIL' >&2
+"""
+    behavior = {
+        "invalid-output": "printf 'PRIVATE_ENGINE_DETAIL not JSON\\n'",
+        "timeout": "exec sleep 30",
+        "abnormal-exit": "exit 2",
+    }[failure]
+    scanner = bindir / "opengrep"
+    scanner.write_text(native_receipts + behavior + "\n")
+    scanner.chmod(0o755)
+    # Give the real fixture subprocesses time to start; only the scan is meant to time out.
+    assert adapters.call_opengrep(opengrep_args(target, rules=[str(rule)], timeout=10)) == 1
+    diagnostic = capsys.readouterr().err
+    assert diagnostic.startswith(category + ": ")
+    assert diagnostic.partition(": ")[2].strip()
+    assert "PRIVATE_ENGINE_DETAIL" not in diagnostic
+    assert not (tmp_path / "og.json").exists()
 
 
 def yara_args(target: Path, **kw) -> SimpleNamespace:
@@ -239,3 +466,124 @@ def test_the_doctor_checks_each_profile_tool_on_the_core_toolchain(
     assert "issue(s) found" in out
     assert toolchain.main(["doctor", "--profile", "nope"]) == 1
     assert "Available profiles:" in capsys.readouterr().err
+
+
+@pytest.fixture
+def invalid_config_home(tmp_path: Path) -> Path:
+    home = tmp_path / "config"
+    home.mkdir()
+    (home / "traust.yaml").write_text("database: [\n")
+    return home
+
+
+def _run_toolchain_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    repo = Path(__file__).resolve().parents[1]
+    env = {
+        **os.environ,
+        "HARNESS_ROOT": str(repo),
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, (str(repo / "src"), os.environ.get("PYTHONPATH")))
+        ),
+    }
+    return subprocess.run(
+        [sys.executable, "-m", "traust.cli", "admin", "toolchain", *args],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("config_source", ["environment", "argument"])
+def test_grouped_setup_one_tool_reaches_the_pinned_installer_without_deployment_config(
+    tmp_path: Path, bindir: Path, monkeypatch, invalid_config_home: Path, config_source: str
+) -> None:
+    downloads = tmp_path / "downloads"
+    fake(
+        bindir,
+        "curl",
+        f"open({str(downloads)!r}, 'a').write('download attempted\\n')\nsys.exit(97)",
+    )
+    (bindir / "python3").symlink_to(sys.executable)
+    installed = tmp_path / "installed"
+    monkeypatch.setenv("HARNESS_BIN_DIR", str(installed))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    args = []
+    if config_source == "environment":
+        monkeypatch.setenv("TRAUST_CONFIG_HOME", str(invalid_config_home))
+    else:
+        args = ["--config-home", str(invalid_config_home)]
+
+    result = _run_toolchain_cli(*args, "setup", "--tool", "opengrep", "--dry-run")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Tool: opengrep" in result.stdout
+    assert "dry-run: would install opengrep v1.25.0" in result.stdout
+    assert not downloads.exists()
+    assert not installed.exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["setup", "--profile", "vuln-scan", "--dry-run"],
+        ["doctor", "--profile", "vuln-scan"],
+        ["fetch-dbs", "--profile", "vuln-scan"],
+    ],
+)
+def test_grouped_profile_operations_still_validate_deployment_config(
+    invalid_config_home: Path, args: list[str]
+) -> None:
+    result = _run_toolchain_cli("--config-home", str(invalid_config_home), *args)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "traust.yaml not resolvable:" in result.stderr
+    assert "Harness toolchain installer" not in result.stdout
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_setup_one_tool_delegates_only_that_tool_to_the_installer(
+    tmp_path: Path, monkeypatch, invalid_config_home: Path, dry_run: bool
+) -> None:
+    installer = tmp_path / "install-toolchain.sh"
+    recorded_args = tmp_path / "installer-args"
+    installer.write_text('printf "%s\\n" "$@" > "$INSTALLER_TEST_ARGS"\nexit 17\n')
+    monkeypatch.setenv("INSTALLER_TEST_ARGS", str(recorded_args))
+    monkeypatch.setattr(toolchain, "INSTALL_SCRIPT", installer)
+    args = ["--config-home", str(invalid_config_home), "setup", "--tool", "opengrep"]
+    if dry_run:
+        args.append("--dry-run")
+    assert toolchain.main(args) == 17
+    expected = ["--tool", "opengrep"]
+    if dry_run:
+        expected.append("--dry-run")
+    assert recorded_args.read_text().splitlines() == expected
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["setup"],
+        ["setup", "--tool", "unknown"],
+        ["setup", "--tool", "opengrep", "--profile", "vuln-scan"],
+    ],
+)
+def test_setup_rejects_missing_unknown_or_ambiguous_selection(monkeypatch, args) -> None:
+    def unexpected_load(*_args):
+        pytest.fail("invalid selection must fail before loading deployment context")
+
+    monkeypatch.setattr(toolchain, "load", unexpected_load)
+    with pytest.raises(SystemExit) as error:
+        toolchain.main(args)
+    assert error.value.code == 2
+
+
+def test_setup_one_tool_fails_when_the_verified_installer_is_missing(
+    tmp_path: Path, monkeypatch, capsys, invalid_config_home: Path
+) -> None:
+    monkeypatch.setattr(toolchain, "INSTALL_SCRIPT", tmp_path / "missing")
+    assert (
+        toolchain.main(["--config-home", str(invalid_config_home), "setup", "--tool", "opengrep"])
+        == 1
+    )
+    assert "installer is missing" in capsys.readouterr().err
