@@ -396,6 +396,26 @@ RATE_CVSS = OpSpec(
 )
 
 
+def add_challenge_vector_args(ap) -> None:
+    from traust.cli.challenge_vector import add_args
+
+    add_args(ap)
+
+
+def call_challenge_vector(args) -> int:
+    from traust.cli.challenge_vector import call
+
+    return call(args)
+
+
+CHALLENGE_VECTOR = OpSpec(
+    add_args=add_challenge_vector_args,
+    call=call_challenge_vector,
+    help="Build a challenged CVSS vector from cited metric changes, as Core will admit it; "
+    "never a score",
+)
+
+
 def add_sarif_args(ap) -> None:
     ap.add_argument(
         "reports",

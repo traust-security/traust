@@ -1,6 +1,6 @@
 ---
 name: validate-findings
-description: Use when the user asks to validate, reproduce, exploit, red-team, or live-test security findings against a Kubernetes/OpenShift cluster, operator, WASM module, container, pod, or cluster component. Ingests *-security-audit, *-threat-model, and *-triage reports, builds an attack plan (replay + chained + novel), executes it against an authorized live target under a hard scope guard, and emits a schema-validated *-validation.{json,md} report. Records explicitly bound existing findings through core-owned soundness and evidence gates; novel-finding intake remains a separate port.
+description: Use when the user asks to validate, reproduce, exploit, red-team, or live-test security findings against a Kubernetes/OpenShift cluster, operator, WASM module, container, pod, or cluster component. Ingests *-security-audit, *-threat-model, and *-triage reports, builds an attack plan (replay + chained + novel), executes it against an authorized live target under a hard scope guard, and emits a schema-validated *-validation.{json,md} report. Records explicitly bound existing findings through core-owned soundness and evidence gates, with a confirmed finding's step-cited challenged CVSS vector for Core to score; novel-finding intake remains a separate port.
 metadata:
   harness.tier: "primary"
 allowed-tools:
@@ -27,6 +27,8 @@ allowed-tools:
   - Bash(python3 *harnessing/5-validate/validate-core-ocp/scripts/gen_targets.py:*)
   - Bash(python3 *credential_liveness.py:*)
   - Bash(python3 *-m traust.cli reporting validate:*)
+  # builds a challenged vector from step-cited metric changes (Phase 0e); never a score
+  - Bash(python3 *-m traust.cli reporting challenge-vector:*)
   - Bash(traust findings refuted:*)
   - Bash(traust validation record:*)
   - Bash(python3 *-m traust.cli validation record:*)
@@ -216,6 +218,40 @@ upgrade. Findings that are constituents of a demonstrated attack chain
 also record `chain_context` (chain id, chain severity, role) — chain
 membership is severity evidence and belongs in the proposal rationale.
 
+**The challenged vector (CVSS plan D13).** When a confirmed finding's own
+steps demonstrate a metric value other than the vector it stands at, the
+run may challenge that vector, up or down. Each changed metric cites the
+step or steps of this finding in this run that demonstrated it, as
+`{"kind": "validation_step", "step_id": "<steps[].step_id>"}`. That is the
+only evidence validation cites: never a source `file:line` (validation
+records against no checkout to verify one in), an impact row, a fuzz
+reproducer, KEV, EPSS or a chain's membership. For a finding with no
+advisory the proposal corrects Base metrics (the probe identity needed
+`PR:H`); for an advisory-backed one the published Base vector stands and
+only Environmental metrics change (`MPR:H`), over the selected authority's
+vector. Write the changes as a proposal file and build the block:
+
+```bash
+python3 -m traust.cli reporting challenge-vector <proposal.json> -o <block.json>
+```
+
+with `{"producer": "validation", "current": "<the claimed vector, or the
+selected authority's>", "advisory": true|false, "metrics": [{"metric",
+"value", "rationale", "evidence": [<validation_step>...]}]}`. On exit 0,
+supply the output as `finding_assessments[<planner id>].challenged_vector`;
+on exit 1 (no admissible evidence, or a metric this finding can't change)
+propose nothing. A finding with a challenged vector states no severity
+beside it: its `severity_validation` keeps the demonstrated observations
+and the claimed vector and score, with no `proposal`,
+`demonstrated_score_estimate` or `delta`. traust-core scores the vector
+with its calculator (D9, D14, D16). `report.py` refuses a contradicting
+assessment before anything runs, and withdraws a challenge whose finding
+didn't end `confirmed` or that cites a step not run for it, listing each
+under `metadata.additional.validation_producer.challenges_withdrawn`. At
+recording, Core applies an admitted raise at once and holds a lowering for
+a person's countersign (D17); without a challenged vector the existing
+`proposal` still goes to a person.
+
 ## Phase 6 pointer — discovery sweeps & replay artifacts (P5/P8)
 
 **Replay (P8, required on every probe):** record a self-contained
@@ -393,8 +429,9 @@ Rate-limit: ≤ 1 mutating step per 2 s per cluster context; back off ×2 on 429
 `report.py` is the in-process producer (`build_validation_json`, then `write`),
 not a standalone CLI. Its final serialized bytes are checked as core's typed
 `ValidationArtifact` before either report companion is written. Preserve actual
-controls/differential observations in `StepResult`; explicit grades and severity
-review proposals can be supplied as `finding_assessments` keyed by planner ID.
+controls/differential observations in `StepResult`; explicit grades, severity
+review proposals and a challenged vector (Phase 0e) can be supplied as
+`finding_assessments` keyed by planner ID.
 Absent grades stay null; no adapter or report class infers proof strength.
 
 The existing unattended lab runner now performs report generation AND recording:

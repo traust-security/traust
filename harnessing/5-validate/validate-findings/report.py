@@ -76,6 +76,74 @@ def harness_version() -> str:
 # JSON
 # ---------------------------------------------------------------------------
 
+ALLOWED_ASSESSMENTS = frozenset(
+    {
+        "evidence_grade",
+        "grade_rationale",
+        "severity_validation",
+        "chain_context",
+        "challenged_vector",
+    }
+)
+# a stated score or severity beside a challenged vector: Core scores the vector (D9, D14), and
+# nobody states a bare severity beside one (D16)
+_STATED_BESIDE_A_VECTOR = ("proposal", "demonstrated_score_estimate", "delta")
+
+
+def check_assessments(finding_assessments: dict[str, dict] | None) -> None:
+    """The caller's explicit per-finding assessments, before anything runs: only grades, review
+    proposals and a challenged vector, and a challenged vector (the contract's
+    `validation_challenged_vector`) cites only `validation_step` evidence and stands alone, with
+    no severity proposal or score estimate beside it."""
+    for assessment in (finding_assessments or {}).values():
+        if not isinstance(assessment, dict) or set(assessment) - ALLOWED_ASSESSMENTS:
+            raise ValueError(
+                "finding assessments may only supply grades, review proposals and a challenged "
+                "vector"
+            )
+        challenged = assessment.get("challenged_vector")
+        if challenged is None:
+            continue
+        metrics = challenged.get("metrics") if isinstance(challenged, dict) else None
+        if not isinstance(metrics, list) or not metrics:
+            raise ValueError("a challenged vector lists each metric it changes")
+        for metric in metrics:
+            evidence = metric.get("evidence") if isinstance(metric, dict) else None
+            if not isinstance(evidence, list) or not evidence:
+                raise ValueError("each challenged metric cites a validation step")
+            if any(not isinstance(e, dict) or e.get("kind") != "validation_step" for e in evidence):
+                # a source citation, an impact row or a reproducer is another producer's evidence
+                raise ValueError("a validation's challenged vector cites validation steps only")
+        stated = assessment.get("severity_validation") or {}
+        if any(stated.get(field) is not None for field in _STATED_BESIDE_A_VECTOR):
+            raise ValueError(
+                "a challenged vector carries no severity proposal or score estimate beside it: "
+                "traust-core scores the vector"
+            )
+
+
+def withdraw_unbound_challenges(validated: dict[str, dict]) -> list[dict]:
+    """Drop a challenged vector this run gives no admissible evidence for, and say why: only a
+    confirmed finding carries one (traust-core admits it on a confirmation only), and each cited
+    step must be one of that finding's own steps in this run."""
+    withdrawn = []
+    for planner_id, vf in validated.items():
+        challenged = vf.get("challenged_vector")
+        if challenged is None:
+            continue
+        steps = {step.get("step_id") for step in vf["steps"]} - {None}
+        cited = {e["step_id"] for m in challenged["metrics"] for e in m["evidence"]}
+        if vf["verdict"] != "confirmed":
+            reason = f"the finding is {vf['verdict']}, not confirmed"
+        elif unbound := sorted(str(s) for s in cited - steps):
+            reason = f"cites step(s) not run for this finding: {', '.join(unbound)}"
+        else:
+            continue
+        del vf["challenged_vector"]
+        withdrawn.append({"planner_id": planner_id, "reason": reason})
+        print(f"[report] challenged vector withdrawn for {planner_id}: {reason}", file=sys.stderr)
+    return withdrawn
+
 
 def build_validation_json(
     n: Normalized,
@@ -92,18 +160,11 @@ def build_validation_json(
     target_attestation: dict | None = None,
     finding_assessments: dict[str, dict] | None = None,
 ) -> dict:
-    allowed_assessments = {
-        "evidence_grade",
-        "grade_rationale",
-        "severity_validation",
-        "chain_context",
-    }
+    check_assessments(finding_assessments)
     finding_ids = {finding.id for finding in n.findings}
-    for finding_id, assessment in (finding_assessments or {}).items():
+    for finding_id in finding_assessments or {}:
         if finding_id not in finding_ids:
             raise ValueError("finding assessment references an unknown planner finding")
-        if set(assessment) - allowed_assessments:
-            raise ValueError("finding assessments may only supply grade and review proposals")
     by_technique = Counter()
     for r in results:
         # technique is on the plan step, not StepResult; infer from refs
@@ -229,6 +290,8 @@ def build_validation_json(
         if flag:
             vf["verdict"] = "inconclusive"
             vf["soundness_flag"] = flag
+
+    withdrawn = withdraw_unbound_challenges(validated)
 
     # by_verdict counts rolled-up findings, not individual steps.
     # Also bucket not_attempted by skip_reason category so the report
@@ -357,6 +420,7 @@ def build_validation_json(
                     "by_surface": dict(
                         Counter(getattr(f, "surface", "runtime") for f in n.findings)
                     ),
+                    "challenges_withdrawn": withdrawn,
                     "needs_credential_count": len(needs_credential),
                     "needs_credential": needs_credential,
                     "findings": [
@@ -455,6 +519,16 @@ def render_markdown(doc: dict) -> str:
             )
         if vf.get("deviation_from_claim"):
             L.append(f"| **Deviation** | {vf['deviation_from_claim']} |")
+        if vf.get("challenged_vector"):
+            # a proposal, unscored: traust-core scores the vector and admits it on the cited
+            # steps. The vector and metric names are the contract's patterns; step ids stay in
+            # the JSON.
+            challenged = vf["challenged_vector"]
+            changed = ", ".join(f"{m['metric']}:{m['value']}" for m in challenged["metrics"])
+            L.append(
+                f"| **Challenged vector** | `{challenged['vector']}` (changes {changed}; "
+                "each cites its steps in the JSON) |"
+            )
         L.append("")
         if vf.get("observed_impact"):
             L.append("**Observed:**")
