@@ -13,6 +13,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from traust_core.v1.errors import ValidationError
 from traust_core.v1.models.artifacts import ValidationArtifact
 
 if __package__:
@@ -109,10 +110,10 @@ def check_assessments(finding_assessments: dict[str, dict] | None) -> None:
             continue
         # the shape the contract's `validation_challenged_vector` gives it, checked before
         # anything runs; the written report is validated whole against the contract
-        if not _validation_challenge(challenged):
+        if refused := _contract_refusal(challenged):
             raise ValueError(
-                "a validation's challenged vector cites validation steps only: a vector and, per "
-                "changed metric, its `validation_step` evidence, each with a step id"
+                "a validation's challenged vector cites validation steps only, in the contract's "
+                f"`validation_challenged_vector` shape: {refused}"
             )
         if any((stated or {}).get(field) is not None for field in _STATED_BESIDE_A_VECTOR):
             raise ValueError(
@@ -121,28 +122,68 @@ def check_assessments(finding_assessments: dict[str, dict] | None) -> None:
             )
 
 
-def _validation_challenge(challenged: object) -> bool:
-    """A vector and one or more metrics, each citing one or more `validation_step` entries that
-    carry only a nonempty string step id: never a citation, an impact row or a reproducer."""
-    if not isinstance(challenged, dict) or not isinstance(challenged.get("vector"), str):
-        return False
-    metrics = challenged.get("metrics")
-    if not isinstance(metrics, list) or not metrics:
-        return False
-    for metric in metrics:
-        evidence = metric.get("evidence") if isinstance(metric, dict) else None
-        if not isinstance(evidence, list) or not evidence:
-            return False
-        for e in evidence:
-            if not isinstance(e, dict) or set(e) != {"kind", "step_id"}:
-                return False
-            if (
-                e["kind"] != "validation_step"
-                or not isinstance(e["step_id"], str)
-                or not e["step_id"]
-            ):
-                return False
-    return True
+def _contract_refusal(challenged: object) -> str | None:
+    """Why the contract refuses this challenged vector on a validated finding, or None: the
+    block is checked in place, on a one-finding document carrying it beside the steps it cites,
+    with the same `ValidationArtifact` contract the written report must pass. A vector, each
+    metric's name, value and rationale, and `validation_step` evidence with a step id, nothing
+    else (never a citation, an impact row or a reproducer)."""
+    metrics = challenged.get("metrics") if isinstance(challenged, dict) else None
+    cited = {
+        e["step_id"]
+        for m in (metrics if isinstance(metrics, list) else [])
+        if isinstance(m, dict) and isinstance(m.get("evidence"), list)
+        for e in m["evidence"]
+        if isinstance(e, dict) and isinstance(e.get("step_id"), str) and e["step_id"]
+    }
+    preflight = {
+        "title": "Live Validation Report — challenged-vector preflight",
+        "metadata": {
+            "date": "2026-01-01",
+            "harness_version": "0.0.0",
+            "scope_binding_mode": "explicit",
+            "target_fingerprint": [],
+        },
+        "source_reports": [{"kind": "triage", "path": "preflight"}],
+        "summary": {
+            "by_verdict": {
+                "confirmed": 1,
+                "refuted": 0,
+                "inconclusive": 0,
+                "blocked_by_scope": 0,
+                "not_attempted": 0,
+            },
+            "by_technique": {"replay": 1},
+        },
+        "validated_findings": [
+            {
+                "source_id": "preflight",
+                "source_report": "preflight",
+                "verdict": "confirmed",
+                "technique": "replay",
+                "steps": [
+                    {
+                        "step_id": step,
+                        "adapter": "k8s",
+                        "verb": "get",
+                        "classification": "safe",
+                        "verdict": "confirmed",
+                        "observed": "preflight",
+                    }
+                    for step in sorted(cited) or ["preflight"]
+                ],
+                "challenged_vector": challenged,
+            }
+        ],
+        "attack_chains": [],
+        "novel_findings": [],
+        "execution_log_ref": "preflight",
+    }
+    try:
+        ValidationArtifact.parse(json.dumps(preflight).encode("utf-8"))
+    except (ValidationError, TypeError, ValueError) as e:
+        return str(e)
+    return None
 
 
 def withdraw_unbound_challenges(

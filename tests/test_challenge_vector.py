@@ -256,6 +256,12 @@ def test_a_challenge_citing_a_step_that_confirmed_nothing_is_withdrawn(step, ver
         {"vector": LOWERED, "metrics": [changed("PR", "H", {**STEP, "step_id": 7})]},
         {"vector": LOWERED, "metrics": []},
         "CVSS:3.1/AV:N",
+        # the whole contract shape, not only the evidence: these failed after the live run
+        {"vector": "", "metrics": [changed("PR", "H", STEP)]},
+        {"vector": LOWERED, "metrics": [{"evidence": [STEP]}]},
+        {"vector": LOWERED, "metrics": [{**changed("PR", "H", STEP), "rationale": "short"}]},
+        {"vector": LOWERED, "metrics": [{**changed("PR", "H", STEP), "value": "high!"}]},
+        {"vector": LOWERED, "metrics": [changed("PR", "H", STEP)], "score": 4.9},
     ],
 )
 def test_a_malformed_challenge_is_refused_before_anything_runs(challenged) -> None:
