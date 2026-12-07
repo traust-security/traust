@@ -1022,9 +1022,11 @@ Contract — this pre-scan is deliberately NOT like the dependency ones:
    are advisory-backed: severity is the advisory's selected authority
    band ([Severity authoring](../../../docs/report-structure.md#severity-authoring)),
    and `/triage` treats them the same way. File each with
-   `advisory_backed: true` and, as its `dependency`, the artifact's
-   `dependencies[]` entry for that upstream and advisory, verbatim: the
-   pre-scan builds it with traust-core (`advisory` = the advisory's
+   `advisory_backed: true` and, as its `dependency`, the inner
+   `dependency` object of the artifact's `dependencies[]` entry for that
+   upstream and advisory, verbatim (never the entry itself, whose
+   `upstream` key isn't part of the block): the pre-scan builds it with
+   traust-core (`advisory` = the advisory's
    `identifier`, `module` = its upstream's `package`, `ecosystem` = the
    upstream's `ecosystem`, `installed_version` = the upstream's
    `tracked_version`, and the advisory's own `vulnerable_range` and

@@ -371,8 +371,11 @@ def test_fork_advisory_lag_findings_carry_the_marker_and_a_copied_block() -> Non
     # decision 2: a fork advisory-lag finding is advisory-backed with a dependency block
     start = FORK_LAG.index("They are advisory-backed")
     rule = FORK_LAG[start : start + 1200]
-    assert "`advisory_backed: true` and, as its `dependency`, the artifact's" in rule
-    assert "`dependencies[]` entry for that upstream and advisory, verbatim" in rule
+    # 6dcaa415: the inner block, never the wrapping entry
+    assert "`advisory_backed: true` and, as its `dependency`, the inner `dependency` object" in rule
+    assert (
+        "`dependencies[]` entry for that upstream and advisory, verbatim (never the entry" in rule
+    )
     assert "`vulnerable_range` and `fixed_version` for that package), never typed" in rule
     assert "carries no `classification`, `evidence_level`, `impact_artifact` or `gap`" in rule
     assert "`fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`" in rule
@@ -547,6 +550,9 @@ def test_the_fork_lag_block_validates_as_a_finding_dependency() -> None:
     [first, _] = fork_lag_dependencies(_fork_fact())
     report = _report_with({"dependency": first["dependency"]})
     assert [m for _, m in schema_errors("report", report)] == []
+    # the wrapping entry itself is not a dependency block: the contract refuses it
+    wrapped = _report_with({"dependency": first})
+    assert [m for _, m in schema_errors("report", wrapped)]
 
 
 def test_the_fork_lag_cli_prints_the_dependency_blocks(
