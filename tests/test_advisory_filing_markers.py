@@ -371,23 +371,24 @@ def test_fork_advisory_lag_findings_carry_the_marker_and_a_copied_block() -> Non
     # decision 2: a fork advisory-lag finding is advisory-backed with a dependency block
     start = FORK_LAG.index("They are advisory-backed")
     rule = FORK_LAG[start : start + 1200]
-    assert "`advisory_backed: true` and a `dependency` block copied from the artifact" in rule
-    for source in (
-        "`advisory` = the advisory's `identifier`",
-        "`module` = its upstream's `package`",
-        "`ecosystem` = the upstream's `ecosystem`",
-        "`installed_version` = the upstream's `tracked_version`",
-    ):
-        assert source in rule, source
+    assert "`advisory_backed: true` and, as its `dependency`, the artifact's" in rule
+    assert "`dependencies[]` entry for that upstream and advisory, verbatim" in rule
+    assert "`vulnerable_range` and `fixed_version` for that package), never typed" in rule
     assert "carries no `classification`, `evidence_level`, `impact_artifact` or `gap`" in rule
     assert "`fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`" in rule
 
 
 def test_triage_binds_no_impact_row_to_a_fork_advisory_lag_finding() -> None:
+    text = _flat(TRIAGE)
     assert (
-        "So is every row for a fork advisory-lag finding (its `source_findings` names the "
-        "`fork-advisory-lag` artifact)" in _flat(TRIAGE)
+        "So is every row for a fork advisory-lag finding: its `source_findings` names the" in text
     )
+    # d4e6ddd5: the citation alone isn't enough; the block must have the pre-scan's shape
+    assert (
+        "its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or "
+        "`gap`" in text
+    )
+    assert "it never refutes, eliminates or lowers anything" in text
 
 
 def test_the_report_structure_marker_covers_fork_advisory_lag() -> None:
@@ -404,16 +405,13 @@ def test_the_report_structure_marker_covers_fork_advisory_lag() -> None:
 def test_a_fork_advisory_lag_finding_validates() -> None:
     from traust_core.v1.contracts import schema_errors
 
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    [first, _] = fork_lag_dependencies(_fork_fact())
     report = _report_with(
         {
             "advisory_backed": True,
-            "dependency": {
-                "advisory": "GO-2026-0001",
-                "module": "example.org/upstream/project",
-                "ecosystem": "go",
-                "installed_version": "v1.4.0",
-                "fixed_version": "v1.4.2",
-            },
+            "dependency": first["dependency"],
             "source_findings": ["fork-advisory-lag:/tmp/example-fork-advisory-lag.json"],
         }
     )
@@ -467,3 +465,105 @@ def test_triage_keeps_source_findings_from_a_report() -> None:
         line.startswith("| `source_findings` | `source_findings` only")
         for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
     )
+
+
+def _fork_fact() -> Any:
+    from traust_core.v1.models.code_facts import ForkLagFact, ForkUpstream
+    from traust_core.v1.models.dependencies import (
+        AdvisoryIdentifier,
+        AdvisoryRecord,
+        AffectedPackage,
+        AffectedSpan,
+        Version,
+    )
+    from traust_core.v1.models.vocabulary import Ecosystem
+
+    advisory = AdvisoryRecord(
+        identifier=AdvisoryIdentifier("GO-2026-0001"),
+        source="osv",
+        affected=(
+            AffectedPackage(
+                ecosystem=Ecosystem.GO,
+                name="example.org/upstream/project",
+                spans=(AffectedSpan(introduced=Version("0"), fixed=Version("1.4.2")),),
+            ),
+        ),
+    )
+    return ForkLagFact(
+        upstreams=(
+            ForkUpstream(
+                identity="example.org/upstream/project",
+                package="example.org/upstream/project",
+                ecosystem=Ecosystem.GO,
+                tracked_version=Version("1.4.0"),
+                advisories=(advisory,),
+            ),
+            ForkUpstream(  # no tracked version: the block omits what it can't state
+                identity="example.org/other/project",
+                package="example.org/other/project",
+                ecosystem=Ecosystem.GO,
+                advisories=(advisory,),
+            ),
+        )
+    )
+
+
+def test_the_fork_lag_pre_scan_emits_each_findings_dependency_block() -> None:
+    # decision 2 + qodo-code-review "Fork reports omit the affected range": the block is built
+    # by traust-core's own range and fix helpers, never typed
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    first, second = fork_lag_dependencies(_fork_fact())
+    assert first == {
+        "upstream": "example.org/upstream/project",
+        "dependency": {
+            "advisory": "GO-2026-0001",
+            "module": "example.org/upstream/project",
+            "ecosystem": "go",
+            "installed_version": "1.4.0",
+            "vulnerable_range": first["dependency"]["vulnerable_range"],
+            "fixed_version": "1.4.2",
+        },
+    }
+    assert "1.4.2" in first["dependency"]["vulnerable_range"]
+    # another package the advisory doesn't name: identity only, no range or fix invented
+    assert second["dependency"] == {
+        "advisory": "GO-2026-0001",
+        "module": "example.org/other/project",
+        "ecosystem": "go",
+    }
+    for entry in (first, second):
+        assert not {"classification", "evidence_level", "impact_artifact", "gap"} & set(
+            entry["dependency"]
+        )
+
+
+def test_the_fork_lag_block_validates_as_a_finding_dependency() -> None:
+    # passes on today's pin: the block alone is the existing finding.dependency shape
+    from traust_core.v1.contracts import schema_errors
+
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    [first, _] = fork_lag_dependencies(_fork_fact())
+    report = _report_with({"dependency": first["dependency"]})
+    assert [m for _, m in schema_errors("report", report)] == []
+
+
+def test_the_fork_lag_cli_prints_the_dependency_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from traust.cli import code_facts
+
+    fact = _fork_fact()
+    services = SimpleNamespace(code_facts=SimpleNamespace(fork_lag=lambda request, offline: fact))
+    core = SimpleNamespace(register_feeds=lambda: None, services=lambda: services)
+    monkeypatch.setattr(code_facts, "load", lambda home: core)
+    assert code_facts.fork_lag([str(tmp_path)]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert [d["dependency"]["module"] for d in doc["dependencies"]] == [
+        "example.org/upstream/project",
+        "example.org/other/project",
+    ]

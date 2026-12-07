@@ -1022,13 +1022,13 @@ Contract — this pre-scan is deliberately NOT like the dependency ones:
    are advisory-backed: severity is the advisory's selected authority
    band ([Severity authoring](../../../docs/report-structure.md#severity-authoring)),
    and `/triage` treats them the same way. File each with
-   `advisory_backed: true` and a `dependency` block copied from the
-   artifact, never typed: `advisory` = the advisory's `identifier`,
-   `module` = its upstream's `package`, `ecosystem` = the upstream's
-   `ecosystem`, `installed_version` = the upstream's `tracked_version`
-   (omitted when null), and `fixed_version` = the `fixed` bound of the
-   advisory's `affected` span for that package that holds the tracked
-   version (omitted when there is none). No row stands behind
+   `advisory_backed: true` and, as its `dependency`, the artifact's
+   `dependencies[]` entry for that upstream and advisory, verbatim: the
+   pre-scan builds it with traust-core (`advisory` = the advisory's
+   `identifier`, `module` = its upstream's `package`, `ecosystem` = the
+   upstream's `ecosystem`, `installed_version` = the upstream's
+   `tracked_version`, and the advisory's own `vulnerable_range` and
+   `fixed_version` for that package), never typed. No row stands behind
    it, so it carries no `classification`, `evidence_level`,
    `impact_artifact` or `gap`; cite the artifact in `source_findings` as
    `fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`, which tells

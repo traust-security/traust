@@ -956,10 +956,15 @@ If the artifact exists:
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
    any field is missing, the row is an annotation only. So is every row
-   for a fork advisory-lag finding (its `source_findings` names the
-   `fork-advisory-lag` artifact): its `dependency` names the upstream the
-   checkout forks or vendors, code this commit ships as its own, never an
-   imported package an impact row could clear. So is a
+   for a fork advisory-lag finding: its `source_findings` names the
+   `fork-advisory-lag` artifact and its `dependency` carries no
+   `classification`, `evidence_level`, `impact_artifact` or `gap` (the
+   shape the pre-scan's block always has; a claim carrying either is
+   judged as an imported-package match). Its `dependency` names the
+   upstream the checkout forks or vendors, code this commit ships as its
+   own, never an imported package an impact row could clear. The guard
+   only ever withholds a refutation, so the cited votes or a person
+   decide; it never refutes, eliminates or lowers anything. So is a
    `version_not_in_range` or `not_imported` row for a finding whose
    `dependency.gap` is `undetermined` ([Advisory-backed
    findings](#advisory-backed-findings), item 2).

@@ -22,8 +22,9 @@ import argparse
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-from traust_core.v1.models.code_facts import CodeFactKind
+from traust_core.v1.models.code_facts import CodeFactKind, ForkLagFact
 from traust_core.v1.models.common import ToolRequest
 
 from traust.cli._doors import parser, run
@@ -151,6 +152,39 @@ def sanitizers(argv: list[str] | None = None) -> int:
     return run(call)
 
 
+def fork_lag_dependencies(fork: ForkLagFact) -> list[dict[str, Any]]:
+    """Each in-range advisory on a detected upstream as the `finding.dependency` block the
+    audit files it with (secure-code-audit, fork advisory-lag pre-scan): the advisory, the
+    forked upstream's package, its ecosystem and tracked version, and the advisory's own range
+    and fix for that package, computed by traust-core, never typed. No impact row stands behind
+    it, so the block carries no classification, evidence level, artifact or gap."""
+    out: list[dict[str, Any]] = []
+    for upstream in fork.upstreams:
+        for advisory in upstream.advisories:
+            dependency: dict[str, Any] = {
+                "advisory": str(advisory.identifier),
+                "module": upstream.package,
+                "ecosystem": str(upstream.ecosystem),
+            }
+            if upstream.tracked_version is not None:
+                dependency["installed_version"] = str(upstream.tracked_version)
+            package = next(
+                (
+                    p
+                    for p in advisory.affected
+                    if p.ecosystem == upstream.ecosystem and p.name == upstream.package
+                ),
+                None,
+            )
+            if package is not None and package.spans:
+                dependency["vulnerable_range"] = package.vulnerable_range
+                fixed = package.fixed_in(upstream.tracked_version)
+                if fixed is not None:
+                    dependency["fixed_version"] = str(fixed)
+            out.append({"upstream": upstream.identity, "dependency": dependency})
+    return out
+
+
 def fork_lag(argv: list[str] | None = None) -> int:
     ap = _parser("fork-lag", "A checkout's fork signals and its upstreams' in-range advisories.")
     ap.add_argument("--offline", action="store_true", help="fork detection only, no advisory read")
@@ -163,7 +197,9 @@ def fork_lag(argv: list[str] | None = None) -> int:
         fork = core.services().code_facts.fork_lag(
             ToolRequest(workspace=args.checkout), offline=args.offline
         )
-        return _emit(fork.model_dump(mode="json"), args.out)
+        doc = fork.model_dump(mode="json")
+        doc["dependencies"] = fork_lag_dependencies(fork)
+        return _emit(doc, args.out)
 
     return run(call)
 
