@@ -310,3 +310,24 @@ def test_a_dedupe_merge_never_drops_an_undetermined_gap() -> None:
     assert "**An undetermined gap survives a merge** (here and in 2b)." in dedupe
     assert "the canonical then carries that `gap`, whichever record it is" in dedupe
     assert "Apply 2a's undetermined-gap rule first" in dedupe
+
+
+def test_verify_remediation_keeps_a_filed_match_its_row_would_eliminate() -> None:
+    # qodo-code-review traust#501 (1): the impact filter reads Core's open findings too
+    text = _flat(
+        (HARNESSING_DIR / "8-verify" / "verify-remediation" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "not while Core holds an open finding for the advisory on that repository" in text
+
+
+def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> None:
+    # 95ade912 (ecosystem in the identity) and bb9fd7aa (the source survives Phase 3c)
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert (
+        "advisory, `dependency.ecosystem`, `dependency.module` and "
+        "`dependency.installed_version` are established and equal" in dedupe
+    )
+    assert "`gap_from: <member id>` in working state (never written to the artifact)" in dedupe
+    assert "names that member beside the gap" in dedupe

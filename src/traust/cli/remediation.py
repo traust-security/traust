@@ -47,6 +47,7 @@ from traust_core.v1.models.artifacts import (
 )
 from traust_core.v1.models.common import Provenance, every_item
 from traust_core.v1.models.dependencies import ImpactExport
+from traust_core.v1.models.findings import FindingFilter
 from traust_core.v1.models.inventory import Repository, RepositoryFilter
 from traust_core.v1.models.operations import WorkerId
 from traust_core.v1.models.remediation import (
@@ -633,6 +634,15 @@ def verify_sweep(argv: list[str] | None = None) -> int:
                 for row in impact.repos
                 if row.classification not in ELIMINATING_CLASSIFICATIONS
             }
+            # an eliminating row alone isn't proof: the adjudicator files a match its row
+            # doesn't settle (dependency.gap: undetermined), so a repository whose rows all
+            # eliminate stays in scope while Core holds an open finding for this advisory
+            eliminated = {row.repository_url for row in impact.repos} - wanted
+            for id_, repo in repos.items():
+                if repo.url in eliminated and _holds_open_advisory_finding(
+                    services, id_, impact.advisory_id
+                ):
+                    wanted.add(repo.url)
             repos = {id_: repo for id_, repo in repos.items() if repo.url in wanted}
         sweep = services.verification.sweep(list(repos), args.include_branches)
         doc: dict[str, Any] = sweep.model_dump(mode="json")
@@ -645,6 +655,16 @@ def verify_sweep(argv: list[str] | None = None) -> int:
         return _emit(json.dumps(doc, indent=2), args.out)
 
     return run(call)
+
+
+def _holds_open_advisory_finding(services: Any, repository_id: uuid.UUID, advisory_id: Any) -> bool:
+    """Whether the repository has an open finding Core links to the advisory: a filed match,
+    whatever its impact row says."""
+    wanted = FindingFilter(repository_id=repository_id, open=True)
+    return any(
+        view.finding.advisory_id == advisory_id
+        for view in every_item(lambda p: services.findings.list(wanted, p))
+    )
 
 
 def verify_prepare(argv: list[str] | None = None) -> int:
