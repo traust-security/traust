@@ -735,11 +735,14 @@ the working set. Record duplicate ids on the canonical as `absorbed: [...]`.
 
 **An undetermined gap survives a merge** (here and in 2b). A finding
 carrying `dependency.gap: undetermined` merges only with findings whose
-advisory, `dependency.module` and `dependency.installed_version` are
-established and equal to its own; the canonical then carries that `gap`,
-whichever record it is, and its rationale names the member it came from.
-A finding whose identity can't be compared stays out of that cluster, so a
-merge never drops the gap that keeps Phase 3c from refuting the match.
+advisory, `dependency.ecosystem`, `dependency.module` and
+`dependency.installed_version` are established and equal to its own; the
+canonical then carries that `gap`, whichever record it is, plus
+`gap_from: <member id>` in working state (never written to the artifact).
+Every later rationale for the canonical (Phase 3c's, the package-only
+fallback's) names that member beside the gap. A finding whose identity
+can't be compared stays out of that cluster, so a merge never drops the
+gap that keeps Phase 3c from refuting the match.
 
 ### 2b. Semantic pass (one subagent, only if >1 cluster survives)
 

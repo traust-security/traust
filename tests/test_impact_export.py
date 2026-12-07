@@ -191,3 +191,29 @@ def test_the_filter_keeps_every_classification_that_stays_filed(
     target = tmp_path / "only.json"
     target.write_text(json.dumps(exported))
     assert repositories(sweep(home, "--impact-filter", str(target))) == ({SAFE} if kept else set())
+
+
+def test_an_eliminating_row_keeps_a_repository_that_holds_an_open_advisory_finding(
+    home: Path, tmp_path: Path
+) -> None:
+    """An eliminating row alone is no proof: the adjudicator files a match its row doesn't
+    settle (dependency.gap: undetermined, contracts#213). A repository whose rows all
+    eliminate stays in verification scope while Core holds an open finding for the advisory;
+    one with no such finding stays out (traust#501)."""
+    record_fleet(home, tmp_path)
+    rc, text = run(impact.export, home, LODASH.identifier)
+    assert rc == 0
+    exported = json.loads(text)
+    for row in exported["repos"]:  # every row eliminates; only AFFECTED holds a filed finding
+        row["classification"] = "version_not_in_range"
+    target = tmp_path / "all-eliminating.json"
+    target.write_text(json.dumps(exported))
+    assert repositories(sweep(home, "--impact-filter", str(target))) == {AFFECTED}
+    assert repositories(sweep(home, "--impact-filter", str(target), "--repo-url", SAFE)) == set()
+    # AFFECTED is kept for the open finding Core files for its affected row, not by accident
+    services = impact._core(home).services()
+    affected = services.portfolio.find_repository(AFFECTED)
+    assert affected is not None and affected.id is not None
+    known = services.exposure.find_advisory(LODASH.identifier)
+    assert known is not None
+    assert remediation._holds_open_advisory_finding(services, affected.id, known.advisory_id)

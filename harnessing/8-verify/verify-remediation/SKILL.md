@@ -1338,7 +1338,10 @@ The adapter reads the exported `.repos` classifications and keeps the
 repository URL of every row that stays a filed finding (`affected`,
 `likely_affected`, `not_observed`, `inconclusive`), once each. Only
 `version_not_in_range` and `not_imported` eliminate a match, so only they
-leave a repository out ([report structure](../../../docs/report-structure.md)). Distinct modules,
+leave a repository out ([report structure](../../../docs/report-structure.md)), and
+even then not while Core holds an open finding for the advisory on that
+repository: the adjudicator files a match such a row doesn't settle
+(`dependency.gap: undetermined`), and a filed match is verified. Distinct modules,
 versions and commits retain their evidence in the export; any qualifying
 row includes its repository. This filter intersects any explicit
 `--repo-url`/`--product` scope. An empty intersection is an empty worklist,
