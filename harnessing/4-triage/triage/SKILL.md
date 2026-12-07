@@ -479,6 +479,7 @@ canonical):
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred) |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
+| `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |
 | `description`   | `details`, `report`, `body`, `evidence`                  |
 | `exploit_scenario` | `attack_scenario`, `poc`, `reproduction`              |

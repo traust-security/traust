@@ -418,3 +418,52 @@ def test_a_fork_advisory_lag_finding_validates() -> None:
         }
     )
     assert [m for _, m in schema_errors("report", report)] == []
+
+
+@pytest.mark.xfail(
+    not CORE_CARRIES_GAP,
+    strict=True,
+    reason="waits for the traust-core re-pin to #582, whose prepared triage items carry the gap",
+)
+def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) -> None:
+    # Qodo 24387a7c: the gap must survive recording and `triage prepare`, the path prepared
+    # triage actually reads, not only exist on the model
+    import json
+
+    import yaml
+
+    from tests.test_assessment_record import run as record
+    from tests.test_triage_doors import run as door
+    from tests.test_validate_report import _canonical_report
+    from traust.cli import triage
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
+    body = _canonical_report()
+    body["findings"][0].update({"advisory_backed": True, "dependency": UNDETERMINED})
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(body))
+    rc, out = record(
+        config,
+        str(path),
+        "--kind",
+        "container",
+        "--repo-url",
+        "https://github.com/example/widget-operator",
+        "--sha",
+        "a" * 40,
+    )
+    assert rc == 0, out
+    rc, prepared = door(triage.prepare, config, out["id"])
+    assert rc == 0, prepared
+    gaps = [(item.get("dependency") or {}).get("gap") for item in json.loads(prepared)["items"]]
+    assert "undetermined" in gaps
+
+
+def test_triage_keeps_source_findings_from_a_report() -> None:
+    # Qodo 373e84b7: 2f's fork advisory-lag guard reads source_findings, so 1b must keep it
+    assert any(
+        line.startswith("| `source_findings` | `source_findings` only")
+        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
+    )
