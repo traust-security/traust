@@ -412,8 +412,9 @@ dependency/base-image CVE follows [Dependency and advisory findings: affected or
 - **Everything else**, including govulncheck's `not_observed` ("no call
   path" is evidence, not proof), is a finding at the published score (the advisory's
   selected authority band, [Severity authoring](../../../docs/report-structure.md#severity-authoring)), unverified (no `validation_status`),
-  with a `dependency` block (`classification`, `evidence_level`,
-  `impact_artifact`, …) and the range, vendor and scope data attached. `/triage` and live validation try to
+  with `advisory_backed: true`, a `dependency` block (`classification`,
+  `evidence_level`, `impact_artifact`, and the adjudicator's `gap` when it
+  writes one, …) and the range, vendor and scope data attached. `/triage` and live validation try to
   disprove it; what they can't settle goes to a person.
 
 Your own reading of the code ("unused", "client-only", "dev-only") is never
@@ -899,7 +900,7 @@ grype db status
 Use the output as follows:
 
 - **`dependency_audit`** — one entry per grype match: `package`, `version`, `status` (`vulnerable` / `fix-available` / `wont-fix` per upstream data), and `notes` naming the CVE/GHSA ID and the fixed-in version. Matches with no fix or negligible severity may be summarized in `prose` rather than enumerated.
-- **Findings** — every grype match is either recorded not affected or filed as a finding, unverified, by the **Precision Gate → Dependency and advisory gate** ([Dependency and advisory findings: affected or not affected](../../../docs/report-structure.md#dependency-and-advisory-findings-affected-or-not-affected)), as `impact adjudicate` files it: pass this grype JSON, the OSV pre-scan's output and govulncheck's candidates to one `impact adjudicate --analyze --scan` run and copy its `findings`, `not_affected` and `dependency_audit` entries (the gate's step 2). A filed match takes the advisory's selected authority band ([Severity authoring](../../../docs/report-structure.md#severity-authoring)), never lower. Categorize as `supply-chain`, cite OWASP K07 for operator repos, cite the impact-analysis row in the finding's `evidence`, and omit unauthored `validation_status` — a version match is not execution evidence.
+- **Findings** — every grype match is either recorded not affected or filed as a finding, unverified, by the **Precision Gate → Dependency and advisory gate** ([Dependency and advisory findings: affected or not affected](../../../docs/report-structure.md#dependency-and-advisory-findings-affected-or-not-affected)), as `impact adjudicate` files it: pass this grype JSON, the OSV pre-scan's output and govulncheck's candidates to one `impact adjudicate --analyze --scan` run and copy its `findings`, `not_affected` and `dependency_audit` entries (the gate's step 2), each filed match with `advisory_backed: true` and its `dependency` block verbatim (`gap` included). A filed match takes the advisory's selected authority band ([Severity authoring](../../../docs/report-structure.md#severity-authoring)), never lower. Categorize as `supply-chain`, cite OWASP K07 for operator repos, cite the impact-analysis row in the finding's `evidence`, and omit unauthored `validation_status` — a version match is not execution evidence.
 - **`metadata.tools`** — append `syft <version>` and `grype <version> (db <built-date>)` so the scan is reproducible against a stated DB state. The SBOM and grype JSON are intermediates; do not place them in `findings/`.
 
 #### Deterministic dependency pre-scan (OSV API)

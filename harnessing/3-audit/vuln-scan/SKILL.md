@@ -654,7 +654,7 @@ single <finding> with category=none and a one-line note of what you covered.
    <the score it returns>}`, set `severity` to the band it returns, and add
    the `CVSS basis` lines to the description. The basis has no structured
    field yet (remediation plan step 2). An advisory-backed finding also
-   carries the report's `dependency` block (`advisory`, `module`,
+   carries `advisory_backed: true` and the report's `dependency` block (`advisory`, `module`,
    `ecosystem`, `installed_version`, and the impact row's `classification`,
    `evidence_level` and `impact_artifact` when one exists), in the same
    shape as `finding.dependency` ([Severity authoring](../../../docs/report-structure.md#severity-authoring)).
@@ -675,15 +675,19 @@ single <finding> with category=none and a one-line note of what you covered.
    eliminated one), `module` and `installed_version`. Copy it; never
    re-judge it:
    - **In the output's `findings`:** copy its `dependency` block into the
-     finding's `dependency`. The candidate stays a finding at its own
-     severity.
+     finding's `dependency` verbatim, `gap` included, and set
+     `advisory_backed: true`. The candidate stays a finding at its own
+     severity. A `gap: undetermined` beside a `version_not_in_range` or
+     `not_imported` classification means the row doesn't settle the match:
+     keep it a finding, never move it to `not_affected`.
    - **In the output's `not_affected`:** a recorded impact analysis
      eliminated the match. Move the candidate out of the findings into this
      file's `not_affected` section, copying the entry (`dependency` and
      `rationale`) verbatim. It is a paper trail, never ingested as a
      finding.
-   - **No result:** keep the finding with the basic block (`advisory`,
-     `module`, `ecosystem`, `installed_version`); nothing decides it.
+   - **No result:** keep the finding with `advisory_backed: true` and the
+     basic block (`advisory`, `module`, `ecosystem`, `installed_version`);
+     nothing decides it.
 
    The adjudicator's other results, the matches no candidate raised, are
    neither this scan's findings nor its `not_affected` entries: the OSV
