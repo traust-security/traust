@@ -679,7 +679,7 @@ single <finding> with category=none and a one-line note of what you covered.
      `advisory_backed: true`. The candidate stays a finding at its own
      severity. A `gap: undetermined` beside a `version_not_in_range` or
      `not_imported` classification means the row doesn't settle the match:
-     keep it a finding, never move it to `not_affected`.
+     the adjudicator filed it, so keep it a finding.
    - **In the output's `not_affected`:** a recorded impact analysis
      eliminated the match. Move the candidate out of the findings into this
      file's `not_affected` section, copying the entry (`dependency` and

@@ -218,7 +218,9 @@ apply to new reports; historical reports are not rewritten.
   | A challenge to the vector: changed metrics, up or down, each citing its producer's own evidence (triage: a `file:line` citation the lint verifies or a bound impact row, by the recorded artifact's id; validation: a step of the same run; fuzzing: the crasher's reproducer) | the contracts `challenged_vector`, built by `python3 -m traust.cli reporting challenge-vector`, which states no score or band: for a finding not backed by an advisory, a corrected Base vector; for an advisory-backed finding, an Environmental vector, since the published Base vector stands. Core scores the proposed vector with the calculator and admits it only on that evidence (remediation plan step 7); an admitted raise applies at once and a lowering waits for a person's countersign. No producer states a severity beside it. A metric marked `unsettled` is the first one to test |
 
   An audit applies the first row itself, recording the match as not
-  affected (see the next section); the code-citation and validation rows
+  affected (see the next section), except on a match the adjudicator files
+  with `dependency.gap: undetermined`: that row doesn't settle it, so it
+  stays a finding unless vendor evidence eliminates it; the code-citation and validation rows
   belong to triage, live validation and fuzzing. `likely_affected`, `inconclusive`,
   and `not_observed` at any evidence level are not evidence for any of these.
   govulncheck's symbol-level `not_observed` means no call path was found to
@@ -301,9 +303,11 @@ are traust-contracts' own: the `finding.dependency` block, the
        adjudicator saying the row doesn't settle the match (the sources'
        ranges disagree on the installed version, the advisory's other
        ecosystems have no coverage rule, or the row contradicts the
-       in-range installed version), so the match is filed, never moved to
-       `not_affected`. File it unverified
-       when `unverified` is true, name its `gap` in the description, cite
+       in-range installed version), so its row alone never eliminates it;
+       only vendor evidence can (the vendor elimination above: step 3's
+       vendor row, the block moved without `classification` and `gap`).
+       File it unverified when `unverified` is true, name the entry's own
+       `gap` (beside `dependency`) in the description, cite
        its `range_conflict` statements and `govulncheck_trace`, and cite
        `core_finding_id` in `source_findings`.
      - Each `not_affected[]` entry is the report's `not_affected` entry,

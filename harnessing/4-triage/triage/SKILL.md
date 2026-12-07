@@ -705,8 +705,10 @@ its bound impact row are the evidence. Through every phase:
   bound row, or with a row that sets no field there (an undetermined
   filing's `version_not_in_range` or `not_imported` row), it is `verdict: undetermined`, `verify_verdict:
   needs_manual_test`, `confidence: null` (no counted votes, as in
-  Advisory-backed findings), `severity: null`, the rationale saying no
-  source location and no bound impact row exist. The published
+  Advisory-backed findings), `severity: null`. With no row, the rationale
+  says no source location and no bound impact row exist; with an
+  undetermined filing's row, it cites that row as an annotation and names
+  the `dependency.gap` that keeps it from refuting the match. The published
   band stands for a person to decide.
 
 ## Phase 2: Deduplicate (before verification)
@@ -730,6 +732,14 @@ Within each cluster, the canonical is the record with the fewest
 `missing_fields`; ties break to lowest `id`. Every other member gets
 `verdict: duplicate`, `duplicate_of: <canonical id>`, and is removed from
 the working set. Record duplicate ids on the canonical as `absorbed: [...]`.
+
+**An undetermined gap survives a merge** (here and in 2b). A finding
+carrying `dependency.gap: undetermined` merges only with findings whose
+advisory, `dependency.module` and `dependency.installed_version` are
+established and equal to its own; the canonical then carries that `gap`,
+whichever record it is, and its rationale names the member it came from.
+A finding whose identity can't be compared stays out of that cluster, so a
+merge never drops the gap that keeps Phase 3c from refuting the match.
 
 ### 2b. Semantic pass (one subagent, only if >1 cluster survives)
 
@@ -775,7 +785,9 @@ Never group two findings that name different advisories.
 
 Parse `GROUP:` lines. For each, mark the listed dup ids with
 `verdict: duplicate`, `duplicate_of: <canonical>`, append them to the
-canonical's `absorbed`, and drop them from the working set.
+canonical's `absorbed`, and drop them from the working set. Apply 2a's
+undetermined-gap rule first: split a member out of a group it can't join,
+and move a member's gap onto the canonical.
 
 Carry forward `candidates[]` = the surviving canonicals.
 
