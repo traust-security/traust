@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -1590,9 +1590,9 @@ requires-dist = [
     { name = "pyyaml" },
     { name = "referencing" },
     { name = "sigstore", marker = "extra == 'signing'", specifier = ">=4.0,<5.0" },
-    { name = "traust-core", git = "https://github.com/traust-security/traust-core.git?rev=9f6023d24d53877e4b1a20072ed7e78a67ef4bf1" },
-    { name = "traust-core", extras = ["postgres"], marker = "extra == 'postgres'", git = "https://github.com/traust-security/traust-core.git?rev=9f6023d24d53877e4b1a20072ed7e78a67ef4bf1" },
-    { name = "traust-core", extras = ["s3"], marker = "extra == 's3'", git = "https://github.com/traust-security/traust-core.git?rev=9f6023d24d53877e4b1a20072ed7e78a67ef4bf1" },
+    { name = "traust-core", git = "https://github.com/traust-security/traust-core.git?rev=4ad0f2c64680f8a2eb6267201d0d8b7aa1384d4b" },
+    { name = "traust-core", extras = ["postgres"], marker = "extra == 'postgres'", git = "https://github.com/traust-security/traust-core.git?rev=4ad0f2c64680f8a2eb6267201d0d8b7aa1384d4b" },
+    { name = "traust-core", extras = ["s3"], marker = "extra == 's3'", git = "https://github.com/traust-security/traust-core.git?rev=4ad0f2c64680f8a2eb6267201d0d8b7aa1384d4b" },
 ]
 provides-extras = ["postgres", "s3", "signing"]
 
@@ -1616,7 +1616,7 @@ dependencies = [
 [[package]]
 name = "traust-core"
 version = "0.1.0"
-source = { git = "https://github.com/traust-security/traust-core.git?rev=9f6023d24d53877e4b1a20072ed7e78a67ef4bf1#9f6023d24d53877e4b1a20072ed7e78a67ef4bf1" }
+source = { git = "https://github.com/traust-security/traust-core.git?rev=4ad0f2c64680f8a2eb6267201d0d8b7aa1384d4b#4ad0f2c64680f8a2eb6267201d0d8b7aa1384d4b" }
 dependencies = [
     { name = "cvss" },
     { name = "jsonschema", extra = ["format-nongpl"] },
