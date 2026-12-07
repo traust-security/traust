@@ -473,6 +473,8 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
+| `dependency.gap` | `dependency.gap` only (copied, never inferred) |
+| `advisory_backed` | `advisory_backed` only (copied, never inferred) |
 | `title`         | `name`, `summary`, `message`                             |
 | `description`   | `details`, `report`, `body`, `evidence`                  |
 | `exploit_scenario` | `attack_scenario`, `poc`, `reproduction`              |
@@ -567,8 +569,9 @@ published advisory (CVE-, GHSA- or another OSV id) matched to a dependency,
 package or image, or to advisory-lag in the repo's own forked or vendored
 code: the prepared item's `finding.advisory_id` (Core's advisory link;
 `finding.advisory_match` is only how sure that link is, `confirmed` or
-`probable`) for inputs A/B/D, or the 1b `dependency.advisory` field for
-input C (the report's `finding.dependency` block). The advisory's id string
+`probable`) for inputs A/B/D, or the 1b `dependency.advisory` field or
+`advisory_backed: true` for input C (the report's `finding.dependency`
+block and its marker). The advisory's id string
 comes from `occurrence.rule` when that is an advisory id, else from the
 claim's structured fields. An advisory-backed finding with no id string
 binds no impact row. An id that appears only in a title or description doesn't make a
@@ -611,8 +614,18 @@ symbol lists). It informs the verifiers, whose cited votes decide.
 
    | Bound impact row | Fields |
    |---|---|
-   | `classification: version_not_in_range` or `not_imported` (the claim is wrong: the matched version or package isn't what ships) | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
+   | `classification: version_not_in_range` or `not_imported` (the claim is wrong: the matched version or package isn't what ships), on a finding whose `dependency.gap` isn't `undetermined` | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
    | a vendor not-affected statement for this release, or a shipped NVR at or past the fixed NVR (the issue is real but doesn't apply here) | `verdict: not_affected`, `refute_reasons: []`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
+
+   **An undetermined filing is never refuted by its row.** A finding whose
+   `dependency.gap` is `undetermined` was filed although its row says
+   `version_not_in_range` or `not_imported`: the adjudicator found the
+   evidence doesn't settle it (the sources' affected ranges disagree on the
+   installed version, the advisory's other ecosystems have no coverage
+   rule, or the row contradicts the in-range installed version). That row
+   is an annotation for the verifiers, never bound evidence: it sets no
+   field, and the cited votes decide (step 3). The rationale names the gap
+   and the row.
 
 3. **Then the votes, counting only cited ones (Phase 3c).** The published
    score stands; triage's job is to try to disprove it. A vote counts when
@@ -689,7 +702,8 @@ its bound impact row are the evidence. Through every phase:
   code citation. Its outcome is checkpointed like a tallied candidate (a
   `checkpoint shard` write, so its id is in `shards_done`), so a sharded
   run resumes and consolidates. 3c applies its bound impact row by the bound-row table in [Advisory-backed findings](#advisory-backed-findings) (item 2). With no
-  bound row it is `verdict: undetermined`, `verify_verdict:
+  bound row, or with a row that sets no field there (an undetermined
+  filing's `version_not_in_range` or `not_imported` row), it is `verdict: undetermined`, `verify_verdict:
   needs_manual_test`, `confidence: null` (no counted votes, as in
   Advisory-backed findings), `severity: null`, the rationale saying no
   source location and no bound impact row exist. The published
@@ -921,7 +935,10 @@ If the artifact exists:
    the row's `advisory_id` (the same Core record), or by
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
-   any field is missing, the row is an annotation only.
+   any field is missing, the row is an annotation only. So is a
+   `version_not_in_range` or `not_imported` row for a finding whose
+   `dependency.gap` is `undetermined` ([Advisory-backed
+   findings](#advisory-backed-findings), item 2).
 4. Attach the export's portfolio counts and each matching row's
    classification/evidence to Phase 3b. Native ranges, feature descriptions
    and sources remain under that row's `document.metadata`. Cite the

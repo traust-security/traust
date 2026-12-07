@@ -228,8 +228,8 @@ The match is **not affected**, recorded as an entry in the report's
 
 A patch file name or `%changelog` line that only names the CVE is context
 in the finding's description, never grounds for elimination.
-Every other match is a finding, and `/triage` and live validation try to
-disprove it. A reading that
+Every other match is a finding, with `advisory_backed: true` and its
+`dependency` block, and `/triage` and live validation try to disprove it. A reading that
 `%build` never compiles a module, that a `%bcond` disables a feature, or that
 a Joern call-site search found nothing goes in the description, never into a
 drop or a lower band. A found call site
