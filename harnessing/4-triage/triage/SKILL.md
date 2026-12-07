@@ -439,8 +439,12 @@ when there is no namespace. `dependency.ecosystem` = the purl type in
 Core's ecosystem names: `golang` → `go`, `gem` → `ruby`, and `npm`,
 `pypi`, `maven`, `cargo`, `nuget`, `docker`, `rpm`, `deb`, `apk` as
 written. A type outside that list leaves the ecosystem unset. When no
-location is a purl, leave all three unset (a prepared item carries no dependency block, so
-its impact rows stay annotations, 2f); `category` = `occurrence.rule`; and **`fingerprint` +
+location is a purl, leave all three unset (the prepared item names no
+package or version, so its impact rows stay annotations, 2f);
+`dependency.gap` = the item's `dependency.gap` (traust-core#582: Core
+carries the gap the filing report gave the finding), copied only from that structured field and never
+inferred, so Phase 3c's undetermined-filing rule holds for prepared input
+too; `category` = `occurrence.rule`; and **`fingerprint` +
 `fingerprint_algo` copied from `finding`, unchanged, onto the triage
 finding** (6e matches verdicts to recorded findings by them). Keep the
 item's `precedents` for 2g.
@@ -950,7 +954,11 @@ If the artifact exists:
    the row's `advisory_id` (the same Core record), or by
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
-   any field is missing, the row is an annotation only. So is a
+   any field is missing, the row is an annotation only. So is every row
+   for a fork advisory-lag finding (its `source_findings` names the
+   `fork-advisory-lag` artifact): its `dependency` names the upstream the
+   checkout forks or vendors, code this commit ships as its own, never an
+   imported package an impact row could clear. So is a
    `version_not_in_range` or `not_imported` row for a finding whose
    `dependency.gap` is `undetermined` ([Advisory-backed
    findings](#advisory-backed-findings), item 2).

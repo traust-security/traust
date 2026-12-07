@@ -1021,7 +1021,18 @@ Contract — this pre-scan is deliberately NOT like the dependency ones:
    `dependency_audit` on manifest-only or reachability arguments. They
    are advisory-backed: severity is the advisory's selected authority
    band ([Severity authoring](../../../docs/report-structure.md#severity-authoring)),
-   and `/triage` treats them the same way.
+   and `/triage` treats them the same way. File each with
+   `advisory_backed: true` and a `dependency` block copied from the
+   artifact, never typed: `advisory` = the advisory's `identifier`,
+   `module` = its upstream's `package`, `ecosystem` = the upstream's
+   `ecosystem`, `installed_version` = the upstream's `tracked_version`
+   (omitted when null), and `fixed_version` = the `fixed` bound of the
+   advisory's `affected` span for that package that holds the tracked
+   version (omitted when there is none). No row stands behind
+   it, so it carries no `classification`, `evidence_level`,
+   `impact_artifact` or `gap`; cite the artifact in `source_findings` as
+   `fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`, which tells
+   `/triage` that no impact row binds to it.
 3. **Judge every candidate — the fork may have backported the fix.**
    Before filing, check the fork's history/tree for the specific patch
    (grep the fixing commit's function or CVE id, check the changed lines

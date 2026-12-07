@@ -331,3 +331,90 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
     )
     assert "`gap_from: <member id>` in working state (never written to the artifact)" in dedupe
     assert "names that member beside the gap" in dedupe
+
+
+# --- Owner decisions of 2026-12-07 ------------------------------------------------------------
+
+
+def test_triage_reads_the_gap_from_a_prepared_item() -> None:
+    # decision 1: Core carries the gap on prepared triage items (traust-core#582)
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "`dependency.gap` = the item's `dependency.gap` (traust-core#582" in normalize
+    assert "never inferred, so Phase 3c's undetermined-filing rule holds for prepared input" in (
+        normalize
+    )
+
+
+@pytest.mark.xfail(
+    not CORE_CARRIES_GAP,
+    strict=True,
+    reason="waits for the traust-core re-pin to #582, whose prepared triage items carry the gap",
+)
+def test_cores_prepared_triage_item_carries_the_gap_the_skill_reads() -> None:
+    # the field the triage skill names must be the one Core's prepared item has
+    from traust_core.v1.models.findings import TriageItem
+
+    dependency = TriageItem.model_fields.get("dependency")
+    assert dependency is not None, "TriageItem has no `dependency` for the skill to read"
+    annotation = dependency.annotation
+    block = next(
+        (a for a in getattr(annotation, "__args__", (annotation,)) if hasattr(a, "model_fields")),
+        None,
+    )
+    assert block is not None and "gap" in block.model_fields
+
+
+FORK_LAG = _flat(AUDITS["secure-code-audit"])
+
+
+def test_fork_advisory_lag_findings_carry_the_marker_and_a_copied_block() -> None:
+    # decision 2: a fork advisory-lag finding is advisory-backed with a dependency block
+    start = FORK_LAG.index("They are advisory-backed")
+    rule = FORK_LAG[start : start + 1200]
+    assert "`advisory_backed: true` and a `dependency` block copied from the artifact" in rule
+    for source in (
+        "`advisory` = the advisory's `identifier`",
+        "`module` = its upstream's `package`",
+        "`ecosystem` = the upstream's `ecosystem`",
+        "`installed_version` = the upstream's `tracked_version`",
+    ):
+        assert source in rule, source
+    assert "carries no `classification`, `evidence_level`, `impact_artifact` or `gap`" in rule
+    assert "`fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`" in rule
+
+
+def test_triage_binds_no_impact_row_to_a_fork_advisory_lag_finding() -> None:
+    assert (
+        "So is every row for a fork advisory-lag finding (its `source_findings` names the "
+        "`fork-advisory-lag` artifact)" in _flat(TRIAGE)
+    )
+
+
+def test_the_report_structure_marker_covers_fork_advisory_lag() -> None:
+    fields = _section(REPORT_STRUCTURE, "## Finding object fields")
+    row = next(line for line in fields.splitlines() if line.startswith("| `advisory_backed` |"))
+    assert "fork advisory-lag pre-scan" in row
+
+
+@pytest.mark.xfail(
+    not CORE_CARRIES_GAP,
+    strict=True,
+    reason="waits for the traust-core re-pin: the pinned report schema has no advisory_backed",
+)
+def test_a_fork_advisory_lag_finding_validates() -> None:
+    from traust_core.v1.contracts import schema_errors
+
+    report = _report_with(
+        {
+            "advisory_backed": True,
+            "dependency": {
+                "advisory": "GO-2026-0001",
+                "module": "example.org/upstream/project",
+                "ecosystem": "go",
+                "installed_version": "v1.4.0",
+                "fixed_version": "v1.4.2",
+            },
+            "source_findings": ["fork-advisory-lag:/tmp/example-fork-advisory-lag.json"],
+        }
+    )
+    assert [m for _, m in schema_errors("report", report)] == []
