@@ -6,12 +6,17 @@ from __future__ import annotations
 
 import re
 import uuid
+from pathlib import Path
+from typing import Any
 
 import pytest
 from traust_core.v1.models.dependencies import MatchDependency
 
+from tests.test_impact_doors import home
 from traust.cli import impact
 from traust.paths import HARNESS_ROOT, HARNESSING_DIR
+
+__all__ = ["home"]
 
 REPORT_STRUCTURE = (HARNESS_ROOT / "docs" / "report-structure.md").read_text(encoding="utf-8")
 TRIAGE = (HARNESSING_DIR / "4-triage" / "triage" / "SKILL.md").read_text(encoding="utf-8")
@@ -143,3 +148,165 @@ def test_the_adjudication_keeps_the_gap_inside_the_dependency_block() -> None:
     assert finding["dependency"]["classification"] == "version_not_in_range"
     assert finding["dependency"]["impact_artifact"] == artifact
     assert doc["not_affected"] == []
+
+
+# --- Qodo round 1 on traust#501 -------------------------------------------------------------
+
+
+def test_only_vendor_evidence_eliminates_an_undetermined_filing() -> None:
+    # e67adc3c: the row alone never eliminates it, but the vendor elimination still can
+    section = _flat(
+        _section(REPORT_STRUCTURE, "## Dependency and advisory findings: affected or not affected")
+    )
+    assert "its row alone never eliminates it; only vendor evidence can" in section
+    assert "never moved to `not_affected`" not in section
+    assert "the block moved without `classification` and `gap`" in section
+
+
+@pytest.mark.parametrize(
+    ("name", "rule"),
+    [
+        ("secure-code-audit", "- **Not affected** on impact-analysis evidence"),
+        ("secure-container-audit", "A match that impact-analysis shows out of range"),
+    ],
+)
+def test_an_audit_gate_never_eliminates_an_undetermined_filing_on_its_row(
+    name: str, rule: str
+) -> None:
+    # a5e1a744: the audit's own not-affected routing honours the gap, not just the marker
+    text = AUDITS[name]
+    start = text.index(rule)
+    routing = _flat(text[start : start + 400])
+    assert "unless the adjudicator files" in routing, name
+    assert "`dependency.gap: undetermined`" in routing, name
+
+
+def test_the_component_purl_rule_never_eliminates_an_undetermined_filing() -> None:
+    text = _flat(AUDITS["secure-code-audit"])
+    assert (
+        "`not_imported`, never on a match the adjudicator files with "
+        "`dependency.gap: undetermined`;" in text
+    )
+
+
+def test_the_severity_table_keeps_the_audit_from_eliminating_an_undetermined_filing() -> None:
+    severity = _flat(_section(REPORT_STRUCTURE, "## Severity authoring"))
+    assert "except on a match the adjudicator files with `dependency.gap: undetermined`" in severity
+
+
+def test_a_package_only_undetermined_filing_names_its_row_and_gap() -> None:
+    # 552cde6e: two rationale branches, the no-row one and the annotation one
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "With no row, the rationale says no source location and no bound impact row" in (
+        package_only
+    )
+    assert (
+        "with an undetermined filing's row, it cites that row as an annotation and names the "
+        "`dependency.gap`" in package_only
+    )
+
+
+def _report_with(finding: dict) -> dict:
+    from tests.test_validate_report import _valid_report
+
+    report = _valid_report()
+    report["findings"][0].update(finding)
+    return report
+
+
+UNDETERMINED = {
+    "advisory": "CVE-2026-0001",
+    "module": "example-module",
+    "ecosystem": "npm",
+    "installed_version": "1.0.0",
+    "classification": "version_not_in_range",
+    "evidence_level": "manifest",
+    "impact_artifact": "0b0e6c2c-3f7e-4d0a-9d3c-7e1f2a4b5c6d",
+    "gap": "undetermined",
+}
+
+
+@pytest.mark.xfail(
+    not CORE_CARRIES_GAP,
+    strict=True,
+    reason="waits for the traust-core re-pin (contracts#213 + the Core report-checks PR): "
+    "the pinned report schema has no advisory_backed or dependency.gap",
+)
+def test_a_report_filing_an_undetermined_match_validates() -> None:
+    # cfb1cc54: what the skills now write must pass the canonical schema once re-pinned
+    from traust_core.v1.contracts import schema_errors
+
+    report = _report_with({"advisory_backed": True, "dependency": UNDETERMINED})
+    assert [m for _, m in schema_errors("report", report)] == []
+
+
+@pytest.mark.xfail(
+    not CORE_CARRIES_GAP,
+    strict=True,
+    reason="waits for the traust-core re-pin (contracts#213 + the Core report-checks PR)",
+)
+def test_a_vuln_scan_filing_an_undetermined_match_validates() -> None:
+    from traust_core.v1.contracts import schema_errors
+
+    from tests.test_validate_vuln_findings import _finding, _valid_doc
+
+    doc = _valid_doc()
+    doc["findings"] = [_finding(advisory_backed=True, dependency=UNDETERMINED)]
+    assert [m for _, m in schema_errors("vuln-findings", doc)] == []
+
+
+@pytest.mark.xfail(
+    not CORE_CARRIES_GAP,
+    strict=True,
+    reason="waits for the traust-core re-pin (the Core report-checks PR's adjudicator writes "
+    "dependency.gap)",
+)
+def test_the_real_adjudicator_files_an_unsettled_out_of_range_match_with_its_gap(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Qodo traust#501: the gap must come from the adjudicator itself, not a prepared model.
+    # An npm-and-Go advisory whose Go side has no coverage rule: the out-of-range npm pin's
+    # row can't eliminate the match, so it is filed with the row and the gap.
+    from traust_core.v1.models.dependencies import AffectedPackage, AffectedSpan, Version
+    from traust_core.v1.models.vocabulary import Ecosystem
+    from traust_core.v1.providers.base import Result
+
+    from tests.test_impact_adjudicate import adjudicate, candidate, osv, scanned
+    from tests.test_impact_doors import LODASH, REPO, SHA, Lookup, run
+
+    mixed = LODASH.model_copy(
+        update={
+            "affected": (
+                LODASH.affected[0],
+                AffectedPackage(
+                    ecosystem=Ecosystem.GO,
+                    name="example.org/other/module",
+                    spans=(AffectedSpan(introduced=Version("0"), fixed=Version("1.2.3")),),
+                ),
+            )
+        }
+    )
+    real_record = Lookup.record
+
+    def record(self: Lookup, identifier: Any) -> Any:
+        found = real_record(self, identifier)
+        return Result(mixed, found.acquisition) if found.data is not None else found
+
+    monkeypatch.setattr(Lookup, "record", record)
+    scanned(monkeypatch, tmp_path, "4.17.21")
+    assert run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)[0] == 0
+    rc, doc = adjudicate(home, "--osv", str(osv(tmp_path, candidate("4.17.21"))), "--analyze")
+    assert rc == 0
+    assert doc["not_affected"] == []
+    [finding] = doc["findings"]
+    assert finding["dependency"]["classification"] == "version_not_in_range"
+    assert finding["dependency"]["impact_artifact"]
+    assert finding["dependency"]["gap"] == "undetermined"
+
+
+def test_a_dedupe_merge_never_drops_an_undetermined_gap() -> None:
+    # qodo-code-review traust#501 (3): the canonical a merge keeps must carry the gap
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "**An undetermined gap survives a merge** (here and in 2b)." in dedupe
+    assert "the canonical then carries that `gap`, whichever record it is" in dedupe
+    assert "Apply 2a's undetermined-gap rule first" in dedupe
