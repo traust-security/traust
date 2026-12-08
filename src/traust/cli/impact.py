@@ -43,6 +43,7 @@ from traust_core.v1.models.dependencies import (
     MatchAdjudications,
     MatchLead,
     MatchOutcome,
+    ScannerGap,
     SweepStatus,
     Version,
     parse_advisory_identifier,
@@ -408,7 +409,9 @@ def adjudicate(argv: list[str] | None = None) -> int:
         else:
             repo = services.portfolio.register_repository(url, False)
             ref_id = register_commit(services, repo.id, args.sha, args.branch).id
-        matches, leads = exposure.scanner_matches(osv=osv, grype=grype, govulncheck=govulncheck)
+        matches, leads, gaps = exposure.scanner_matches(
+            osv=osv, grype=grype, govulncheck=govulncheck
+        )
         analyzed: list[dict[str, str]] = []
         if args.analyze:
             shared = _SharedCheckout(core, services)
@@ -431,10 +434,13 @@ def adjudicate(argv: list[str] | None = None) -> int:
             matches,
             leads,
             unanalysed=[AdvisoryIdentifier(a) for a in failed],
+            gaps=gaps,
             read_only=args.read_only,
         )
         doc = _adjudication_doc(report, analyzed if args.analyze else None)
-        degraded[0] = doc["status"] == "degraded"
+        degraded[0] = doc["status"] == "degraded" or bool(doc["coverage_gaps"])
+        for gap in doc["coverage_gaps"]:
+            print(f"WARNING: {gap['tool']}: {gap['reason']}", file=sys.stderr)
         text = json.dumps(doc, indent=2)
         if args.out is None:
             return text
@@ -442,7 +448,7 @@ def adjudicate(argv: list[str] | None = None) -> int:
         return None
 
     rc = run(call)
-    # degraded (exit 3, as the adapters): an analysis didn't run; its matches are findings
+    # degraded (exit 3, as the adapters): an analysis or a scanner didn't run; never clean
     return 3 if rc == 0 and degraded[0] else rc
 
 
@@ -468,8 +474,9 @@ def _analyze_one(
 
 def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]] | None) -> dict:
     """The adjudication in the report's own shapes: `findings` to file (each with its
-    `finding.dependency` block), `not_affected` entries to copy into the report section, and
-    `dependency_audit` leads, beside the full result."""
+    `finding.dependency` block), `not_affected` entries to copy into the report section,
+    `dependency_audit` leads and the scanners that didn't scan (`coverage_gaps`), beside the
+    full result."""
     findings, eliminated = [], []
     # an entry is the contract's shape (no extra keys), so its advisory's other names sit beside
     eliminated_aliases: dict[str, list[str]] = {}
@@ -509,6 +516,19 @@ def _adjudication_doc(report: MatchAdjudications, analyzed: list[dict[str, str]]
         # the report's dependency_audit.entries shape; `leads` keeps each in full
         "dependency_audit": [_audit_entry(lead) for lead in report.leads],
         "leads": [lead.model_dump(mode="json") for lead in report.leads],
+        # the report's metadata.additional.coverage_gaps shape; `scanner_gaps` keeps each in full
+        "coverage_gaps": [_coverage_gap(gap) for gap in report.coverage_gaps],
+        "scanner_gaps": [gap.model_dump(mode="json") for gap in report.coverage_gaps],
+    }
+
+
+def _coverage_gap(gap: ScannerGap) -> dict[str, str]:
+    """A scanner input that didn't scan as a report `coverage_gaps` entry: tool, system, reason."""
+    return {
+        "tool": gap.scanner.value,
+        "system": "dependencies",
+        "reason": f"{gap.gap.value}: the run did not scan (failed: {gap.failure.value}), so "
+        "its advisory matches are unknown, never none",
     }
 
 
