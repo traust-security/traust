@@ -309,10 +309,13 @@ are traust-contracts' own: the `finding.dependency` block, the
        listed. It is the same failure as the pre-scan's own gap, so the
        report records it once: the pre-scan step's entry, with its scope
        (an image's language packages, say), stands, and this entry is added
-       only when the report has none for that scanner's input. Whether the
-       failure is still a gap is the pre-scan step's to say (a rerun that
-       succeeds records its own coverage); adjudication output, or its
-       absence, never adds a second entry or removes the first.
+       only when the report has none for that scanner's input. Only the
+       pre-scan step clears it: when a rerun of that pre-scan succeeds for
+       the same input, remove the earlier gap for that input (and only it;
+       other inputs' gaps and any scope the rerun still didn't cover
+       stay), then adjudicate the rerun's output. Adjudication output, or
+       its absence, never adds a second entry or removes one: a grype-only
+       adjudication leaves the OSV gap in place.
    - **A row counts only when its commit is the source the audited artifact
      ships:** the audited repository's commit, or an image's `vcs-ref`.
      Adjudicate against that commit only. A row for another commit, such as
