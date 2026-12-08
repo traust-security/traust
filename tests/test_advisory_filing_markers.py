@@ -335,7 +335,8 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
         "advisory, canonical ecosystem (`ecosystem_key`), `dependency.module`, "
-        "`dependency.installed_version` and `dependency.fork` are established and equal" in dedupe
+        "`dependency.installed_version` and working-state `fork` (1b, after 1c) are established "
+        "and equal" in dedupe
     )
     assert "`gap_from: <member id>` in working state (never written to the artifact)" in dedupe
     assert "names that member beside the gap" in dedupe
@@ -670,10 +671,10 @@ def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
     assert "- the same `dependency.fork` (absent counts as false): a fork and an imported" in (
         dedupe
     )
-    assert "same advisory, ecosystem, module, installed version and fork marker" in dedupe
+    assert "same advisory, ecosystem, module, installed version and working-state fork" in dedupe
     assert "or a fork (fork: true) with an imported-package finding (fork: false)" in dedupe
     package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
-    assert "and the same `dependency.fork` (absent counts as false)" in package_only
+    assert "and the same working-state `fork` (1b, after 1c's fork check)" in package_only
 
 
 def test_triage_reads_the_fork_marker_from_reports_and_prepared_items() -> None:
@@ -1311,3 +1312,26 @@ def test_dedupe_and_impact_binding_compare_the_canonical_ecosystem() -> None:
     locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
     assert "package its block names, comparing its `ecosystem_key`" in locate
     assert "canonical form is for this comparison only" not in locate
+
+
+def test_package_only_and_gap_identities_key_on_the_resolved_fork() -> None:
+    # qodo-for-traust-sci 40c45510: package-only clustering compared the raw `dependency.fork`
+    # marker, so a corroborated pre-marker `Go` fork (no marker) could merge with an imported
+    # `go` finding of the same advisory, module and version, and be absorbed before the
+    # survivor's not_imported row refuted it. Both identities now use the working-state fork
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert (
+        "the same working-state `fork` (1b, after 1c's fork check), never the raw "
+        "`dependency.fork` marker" in package_only
+    )
+    assert "a pre-marker fork report 1c corroborated carries no marker but is a fork" in (
+        package_only
+    )
+    assert "the same `dependency.fork` (absent counts as false)" not in package_only
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "`dependency.installed_version` and `dependency.fork` are established" not in dedupe
+    assert "installed version and working-state fork are established" in dedupe
+    # a fork binds no impact row, so its not_imported row stays an annotation (2f)
+    impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
+    assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in impact
+    assert "A fork is never `not_imported`" in impact

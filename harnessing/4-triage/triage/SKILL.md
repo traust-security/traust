@@ -801,9 +801,12 @@ its bound impact row are the evidence. Through every phase:
 - **2a:** it is clustered only with other package-only findings of the
   same advisory, canonical ecosystem (1b's `ecosystem_key`),
   `dependency.module` and `dependency.installed_version`, all four
-  established and equal, and the same `dependency.fork` (absent counts as
-  false); file and line are never compared. A `PyPI` report and a `pypi`
-  one name the same ecosystem; an unrecognized one is not established.
+  established and equal, and the same working-state `fork` (1b, after
+  1c's fork check), never the raw `dependency.fork` marker: a pre-marker
+  fork report 1c corroborated carries no marker but is a fork, and it never
+  merges with an imported copy of the same package. File and line are
+  never compared. A `PyPI` report and a `pypi` one name the same
+  ecosystem; an unrecognized one is not established.
   Distinct packages or versions under one advisory keep separate verdicts.
 - **2b:** it is never sent to the semantic pass. A judgement that two
   packages are "the same" isn't evidence; only 2a's exact identity merges
@@ -843,7 +846,7 @@ Cluster findings where all of:
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
-advisory, ecosystem, module, installed version and fork marker. Wherever
+advisory, ecosystem, module, installed version and working-state fork. Wherever
 this phase (2a and 2b) compares an ecosystem, it compares 1b's canonical
 `ecosystem_key`, never the supplied spelling.
 
@@ -855,8 +858,8 @@ the working set. Record duplicate ids on the canonical as `absorbed: [...]`.
 **An undetermined gap survives a merge** (here and in 2b). A finding
 carrying `dependency.gap: undetermined` merges only with findings whose
 advisory, canonical ecosystem (`ecosystem_key`), `dependency.module`,
-`dependency.installed_version` and `dependency.fork` are established and
-equal to its own; the
+`dependency.installed_version` and working-state `fork` (1b, after 1c) are
+established and equal to its own; the
 canonical then carries that `gap`, whichever record it is, plus
 `gap_from: <member id>` in working state (never written to the artifact).
 Every later rationale for the canonical (Phase 3c's, the package-only
@@ -866,7 +869,7 @@ does, so a merge never narrows the identity an impact row is checked
 against. An advisory-backed finding whose gap is unknown (1b `gap_status:
 unknown`, or no `gap_status` on a prepared finding) follows the
 undetermined gap's identity rule: it merges only with findings whose
-advisory, ecosystem, module, installed version and fork are established
+advisory, ecosystem, module, installed version and working-state fork are established
 and equal to its own, and the canonical then carries `gap_status:
 unknown`. So the unknown gap never reaches a member of another package or
 version, and a merge never lets a row refute the member whose gap nobody
