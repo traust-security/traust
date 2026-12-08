@@ -382,18 +382,24 @@ REPRO = "d" * 64
 CRASHED = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:H"  # 9.1 critical
 
 
-def _crasher(finding_id=None, challenged: dict | None = None, severity: str | None = None):
+def _crasher(
+    finding_id=None,
+    challenged: dict | None = None,
+    severity: str | None = None,
+    crasher_id: str = "FuzzParse-001",
+    path: str = "entry.c",
+):
     """A crasher of FuzzParse. `challenged` is its challenged vector, `severity` its
     `severity_proposal`; either may be absent."""
     crasher = {
-        "id": "FuzzParse-001",
+        "id": crasher_id,
         "harness": "FuzzParse",
         "title": "parse indexes past the end of its input",
         "signature": {"crash_class": "index_out_of_range", "stack_hash": "0123456789abcdef"},
         "reproducer": {"sha256": REPRO, "path": "testdata/fuzz/FuzzParse/0123"},
         "sanitizer": None,
         "cwes": ["CWE-129"],
-        "location": {"path": "entry.c", "lines": "25"},
+        "location": {"path": path, "lines": "25"},
     }
     if finding_id is not None:
         crasher["finding_id"] = str(finding_id)
@@ -404,8 +410,8 @@ def _crasher(finding_id=None, challenged: dict | None = None, severity: str | No
     return crasher
 
 
-def _record_fuzz(tmp_path: Path, url: str, crasher: dict) -> tuple[int, str]:
-    """`traust reporting record --kind fuzz` of a one-crasher run on the fixture commit."""
+def _record_fuzz(tmp_path: Path, url: str, *crashers: dict) -> tuple[int, str]:
+    """`traust reporting record --kind fuzz` of a run of `crashers` on the fixture commit."""
     import contextlib
     import io
 
@@ -427,7 +433,7 @@ def _record_fuzz(tmp_path: Path, url: str, crasher: dict) -> tuple[int, str]:
                 }
             ],
         },
-        "crashers": [crasher],
+        "crashers": list(crashers),
         "coverage": None,
         "gaps": [],
     }
@@ -466,16 +472,20 @@ def test_a_crasher_challenging_its_finding_records_without_a_severity_proposal(
     assert view.effective_severity == "critical"
 
 
+@pytest.mark.parametrize("mixed", [False, True], ids=["alone", "beside-a-stating-crasher"])
 def test_a_crasher_proposing_no_severity_needs_a_finding_with_a_vector(
-    door, recorded, tmp_path
+    door, recorded, tmp_path, mixed
 ) -> None:
-    services, assessment_id, _, _, url = recorded
+    from traust_core.v1.models.integrity import FingerprintInput
+
+    services, assessment_id, scored, _, url = recorded
+    repository_id = services.findings.get(scored).finding.repository_id
     taken = services.findings.intake.accept(
         assessment_id,
         [
             FindingCandidate(
                 label="f002",
-                repository_id=services.findings.get(recorded[2]).finding.repository_id,
+                repository_id=repository_id,
                 title="Header parsed without a length check",
                 locations=(CodeSpan(path="header.c", line=12),),
                 reported_severity=ScannerSeverity.HIGH,
@@ -484,13 +494,20 @@ def test_a_crasher_proposing_no_severity_needs_a_finding_with_a_vector(
     )
     unscored = taken.findings["f002"]
     before = services.findings.get(unscored)
-    rc, out = _record_fuzz(tmp_path, url, _crasher(unscored, _availability(door)))
+    # beside it, a crasher stating a severity that would mint a finding of its own
+    stating = _crasher(severity="medium", crasher_id="FuzzParse-002", path="decode.c")
+    crashers = [_crasher(unscored, _availability(door))] + ([stating] if mixed else [])
+    rc, out = _record_fuzz(tmp_path, url, *crashers)
     assert rc != 0
     assert "no CVSS vector to challenge" in out
     after = services.findings.get(unscored)
     # refused whole: the finding keeps its severity and gains no statement
     assert after.effective_severity == before.effective_severity == "high"
     assert services.findings.decisions.list_for_finding(unscored) == []
+    # and no part of the run is recorded: no fuzz assessment, no finding of its other crasher
+    assert services.assessment.list_for_repository(repository_id, AssessmentKind.FUZZ) == []
+    minted = FingerprintInput(repo=url, cwes=("CWE-129",), locations=({"path": "decode.c"},))
+    assert services.findings.intake.match(repository_id, minted) is None
 
 
 def test_a_crasher_without_a_challenge_records_the_severity_it_states(recorded, tmp_path) -> None:
@@ -519,5 +536,19 @@ def test_the_fuzz_skill_has_a_challenging_crasher_omit_its_severity_proposal() -
     text = " ".join(skill.read_text().split())
     assert "`challenged_vector` to the output verbatim and **omit its `severity_proposal`**" in text
     assert "carries no `challenged_vector` and states its `severity_proposal`" in text
+    # a refused run records nothing of its own, but the manual record registers its commit first
+    assert "Core records no assessment, finding or decision from any of its crashers" in text
+    assert "refused whole and stores nothing" not in text
+
+
+def test_the_fuzz_view_guide_keys_a_null_severity_on_a_missing_proposal() -> None:
+    """The view serves `null` where a crasher recorded no proposal, not wherever it carries a
+    challenge: an older run may carry both (contracts validation-fuzz `severity`)."""
+    root = Path(__file__).resolve().parents[1]
+    skill = root / "harnessing/validation-fuzz-dashboard/SKILL.md"
+    text = " ".join(skill.read_text().split())
+    assert "A crasher that recorded no `severity_proposal`" in text
+    assert "keeps that proposal" in text
+    assert "A crasher that challenges its finding's vector proposes no severity" not in text
     # never the old instruction: a proposal stating the challenged vector's band beside it
     assert "stays the calculator band of the vector being challenged" not in text

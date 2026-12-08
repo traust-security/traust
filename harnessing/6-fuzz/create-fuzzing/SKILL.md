@@ -250,7 +250,9 @@ For each crasher:
    admit a challenge against: the confirmed finding's own reported vector,
    or for an advisory-backed finding the selected authority's. A run whose
    no-proposal crasher confirms a finding with no CVSS vector is refused
-   whole and stores nothing; that finding keeps its severity. Such a finding
+   whole: Core records no assessment, finding or decision from any of its
+   crashers, and that finding keeps its severity (the repository and commit
+   a manual record registers first stay registered). Such a finding
    has no `current` vector to challenge, so `reporting challenge-vector`
    has nothing to build from: state the crasher's `severity_proposal`
    instead. At recording, traust-core admits the vector only when every
