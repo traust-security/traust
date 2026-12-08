@@ -49,10 +49,12 @@ allowed-tools:
   - Bash(python3 *traust* -m traust.cli triage record:*)
   - Bash(python3 *traust* -m traust.cli triage render:*)
   - Bash(python3 *traust* -m traust.cli impact export:*)
-  # 1c's fork check: stage 1 of the fork detector on --repo, offline, JSON on stdout.
-  # fork-check takes the checkout and nothing else (no --out, no --config-home), so
-  # a trailing argument the grant's wildcard admits is refused, never a write.
-  - Bash(python3 *traust* -m traust.cli adapters fork-check:*)
+  # 1c's fork check, exactly as 1c spells it: the installed traust entry point, a
+  # fixed executable and subcommand, with --repo as the only operand. Stage 1 of
+  # the fork detector, offline, JSON on stdout (or the answer a worker staged on
+  # the fresh clone). fork-check takes the checkout and nothing else (no --out,
+  # no --config-home), so a trailing argument the wildcard admits is refused.
+  - Bash(traust adapters fork-check:*)
   # the CVSS calculator door; only a vector matching the safe pattern (4b) is passed
   - Bash(python3 *traust* -m traust.cli reporting rate-cvss:*)
   # builds a challenged vector from cited metric changes (4b); it never states a score
@@ -512,7 +514,7 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
-| `dependency.ecosystem` | `dependency.ecosystem` only (copied, never inferred; 1c's fork check and 2a compare it) |
+| `dependency.ecosystem` | `dependency.ecosystem` only (copied, never inferred; 1c, 2a, 2b and 2f compare its canonical form, `ecosystem_key`, below) |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred) |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
 | `dependency.fork` | `dependency.fork` only; copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b (1c's fork check may clear it), so 2a, 2b and 2f all key on the same value |
@@ -530,6 +532,23 @@ its rows aren't read, so the identity an impact row would be checked
 against isn't established: set `identity_conflict: true` and `gap_status:
 unknown` on it, so every impact row is an annotation only (2f), and say in
 the rationale that the record's bound rows were not read.
+
+**Canonical ecosystem (every input shape).** Every comparison of a
+finding's ecosystem uses its canonical form, kept in working state as
+`ecosystem_key`: 1c's fork check, the package-only and gap identities 2a
+and 2b merge on, and 2f's row binding. Working state keeps
+`dependency.ecosystem` as supplied, for provenance. The canonical names are
+the contracts' (`enums/v1/ecosystem.json`: `go`, `npm`, `pypi`, `maven`,
+`cargo`, `ruby`, `nuget`, `actions`, `docker`, `helm`, `rpm`, `deb`,
+`apk`); impact rows and the fork detector already use them, and a generic
+report may not. Lower-case the value, and map the OSV spellings
+`crates.io` → `cargo`, `RubyGems` → `ruby` and `GitHub Actions` →
+`actions` (so `Go` → `go`, `PyPI` → `pypi`). A value that is still not a
+canonical name is unrecognized: `ecosystem_key` stays unset, and the
+ecosystem counts as not established wherever an identity is compared (1c
+keeps the fork claim, 2a and 2b never merge on it, 2f binds no row to it),
+and the rationale names the value. A row's ecosystem is compared in the
+same form.
 
 For every input shape, preserve a supplied canonical finding `kind`
 (`weakness` or `vulnerability`) through normalization and checkpoints.
@@ -600,37 +619,34 @@ paths to locate; skip this check and follow the zero-finding contract in 1a.
 marker, or 1b's pre-marker citation shape) is the report's own statement,
 and it withholds every impact row (2f). When any input-C finding's
 working-state `fork` is true, check the claim against the analyzed checkout
-before Phase 2, with stage 1 of the fork detector only (local fork signals:
-no network, no advisory read), reading its JSON from stdout:
-`python3 <harness>/... -m traust.cli adapters fork-check <repo>`.
-The door takes the checkout and nothing else and never writes a file, so no
+before Phase 2, reading the fork check's JSON from stdout:
+`traust adapters fork-check <repo>`.
+It is stage 1 of the fork detector only (local fork signals: no network,
+no advisory read). Where the runtime computes the answer before the session
+(a worker runs the detector on the fresh clone before the agent starts, and
+its door prints that staged result for the job's checkout), the output is
+the same document and describes the checkout as cloned; nothing done to the
+checkout since changes it. The door takes the checkout and nothing else and
+writes nothing (no output path, no store, no deployment config read), so no
 path in or near the checkout can redirect a write; never pass it another
-argument (it refuses one). Triage runs it on `--repo` itself; never
-open a path the report names to establish a fork. The comparison needs the
-finding's `dependency.module` and `dependency.ecosystem` (1b copies both
-from the report's block, never inferred); when either is missing, the
-identity is incomplete and the claim stands (its rows stay annotations,
-and the rationale names the missing field). The detector names ecosystems
-in the contracts' canonical form (`enums/v1/ecosystem.json`: `go`, `npm`,
-`pypi`, `maven`, `cargo`, `ruby`, `nuget`, `actions`, `docker`, `helm`,
-`rpm`, `deb`, `apk`), and a generic report may not. Compare the report's
-ecosystem in that form: lower-case it, and map the OSV spellings
-`crates.io` → `cargo`, `RubyGems` → `ruby` and `GitHub Actions` →
-`actions` (so `Go` → `go`, `PyPI` → `pypi`). A value that is still not
-a canonical name is unrecognized: the identity is incomplete and the claim
-stands, as for a missing field, and the rationale names the value. The
-canonical form is for this comparison only; working state keeps the
-report's own `dependency.ecosystem` for provenance. A claim is corroborated
-when the output's `upstreams[]` holds an entry whose `package` equals that
-module and whose `ecosystem` equals that canonical ecosystem. Only a detector run
-that succeeded, on a complete identity, with no matching entry clears the
-claim: set working-state `fork: false` and `fork_uncorroborated: true`;
-the checkout shows no such fork, so 2a, 2b and 2f treat the finding as the
-imported package its block names, and its rationale says the fork claim
-wasn't corroborated. When the detector fails or can't run, the claim
-stands (fail closed: its rows stay annotations) and the rationale says the
-fork wasn't checked. Prepared inputs (A/B/D) carry Core's recorded fork
-identity and skip this check.
+argument (it refuses one). Triage names `--repo` itself; never open a path
+the report names to establish a fork. The comparison needs the finding's
+`dependency.module` and its canonical ecosystem (1b's `ecosystem_key`, from
+the `dependency.ecosystem` 1b copies from the report's block, never
+inferred); when either is missing, the identity is incomplete and the claim
+stands (its rows stay annotations, and the rationale names the missing
+field). An unrecognized ecosystem (1b) is incomplete the same way, and the
+rationale names the value. A claim is corroborated when the output's
+`upstreams[]` holds an entry whose `package` equals that module and whose
+`ecosystem` equals that canonical ecosystem. Only a check that succeeded,
+on a complete identity, with no matching entry clears the claim: set
+working-state `fork: false` and `fork_uncorroborated: true`; the checkout
+shows no such fork, so 2a, 2b and 2f treat the finding as the imported
+package its block names, comparing its `ecosystem_key`, and its rationale
+says the fork claim wasn't corroborated. When the check fails, can't run or
+is refused, the claim stands (fail closed: its rows stay annotations) and
+the rationale says the fork wasn't checked. Prepared inputs (A/B/D) carry
+Core's recorded fork identity and skip this check.
 
 **Checkpoint:** Write tool → `./.triage-state/_chunk.tmp`:
 
@@ -783,10 +799,11 @@ no source file. Code verification has nothing to read, so the package and
 its bound impact row are the evidence. Through every phase:
 - **1c:** it isn't sampled, and an all-package batch doesn't stop.
 - **2a:** it is clustered only with other package-only findings of the
-  same advisory, `dependency.ecosystem`, `dependency.module` and
-  `dependency.installed_version`, all four established and equal, and the
-  same `dependency.fork` (absent counts as false); file and line are never
-  compared.
+  same advisory, canonical ecosystem (1b's `ecosystem_key`),
+  `dependency.module` and `dependency.installed_version`, all four
+  established and equal, and the same `dependency.fork` (absent counts as
+  false); file and line are never compared. A `PyPI` report and a `pypi`
+  one name the same ecosystem; an unrecognized one is not established.
   Distinct packages or versions under one advisory keep separate verdicts.
 - **2b:** it is never sent to the semantic pass. A judgement that two
   packages are "the same" isn't evidence; only 2a's exact identity merges
@@ -826,7 +843,9 @@ Cluster findings where all of:
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
-advisory, ecosystem, module, installed version and fork marker.
+advisory, ecosystem, module, installed version and fork marker. Wherever
+this phase (2a and 2b) compares an ecosystem, it compares 1b's canonical
+`ecosystem_key`, never the supplied spelling.
 
 Within each cluster, the canonical is the record with the fewest
 `missing_fields`; ties break to lowest `id`. Every other member gets
@@ -835,7 +854,7 @@ the working set. Record duplicate ids on the canonical as `absorbed: [...]`.
 
 **An undetermined gap survives a merge** (here and in 2b). A finding
 carrying `dependency.gap: undetermined` merges only with findings whose
-advisory, `dependency.ecosystem`, `dependency.module`,
+advisory, canonical ecosystem (`ecosystem_key`), `dependency.module`,
 `dependency.installed_version` and `dependency.fork` are established and
 equal to its own; the
 canonical then carries that `gap`, whichever record it is, plus
@@ -1062,8 +1081,11 @@ If the artifact exists:
    Phase 2e. A package-only finding matches only on the structured fields.
    For an advisory-backed finding, attach a row as bound evidence only when
    its `repository_url`, SHA, advisory, module and version, and its
-   ecosystem when the finding has one, are all established and equal the
-   finding's. The advisory is established by `finding.advisory_id` equal to
+   ecosystem when the finding names one, are all established and equal the
+   finding's. The ecosystem compares in canonical form (1b's
+   `ecosystem_key` against the row's ecosystem in the same form): a
+   report's `Go` binds a `go` row, and an unrecognized ecosystem isn't
+   established, so its rows stay annotations. The advisory is established by `finding.advisory_id` equal to
    the row's `advisory_id` (the same Core record), or by
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or

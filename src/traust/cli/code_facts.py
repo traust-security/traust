@@ -14,7 +14,8 @@ sanitizers      sanitizer-shaped Python functions (discovery only; probing execu
 fork-lag        fork / vendored-upstream signals, then the advisories whose range holds each
                 tracked upstream version (unless --offline)
 fork-check      triage's fork check: fork-lag's stage 1 only (offline), JSON on stdout; it takes
-                the checkout and nothing else, so it can never write a file
+                the checkout and nothing else and loads no deployment context, so it writes
+                nothing (no output file, no store) and no config setting can stop it
 priv-profile    an operator's privilege profile (tiers 1-2): the operator-priv-profile document
 """
 
@@ -216,13 +217,27 @@ def fork_lag(argv: list[str] | None = None) -> int:
     )
 
 
+def _fork_check_doc(checkout: Path) -> dict:
+    """Stage 1 of the fork detector alone: the same document as ``fork-lag --offline``, built
+    without the deployment context. It loads no config, model registry or feed and opens no
+    store, so it writes nothing and a broken deployment setting can't stop it.
+    NEED(core: a context-free door for stage-1 fork detection)"""
+    from traust_core.v1.providers.fork_lag import detect
+
+    fork = detect(checkout)
+    doc = fork.model_dump(mode="json")
+    doc["dependencies"] = fork_lag_dependencies(fork)
+    return doc
+
+
 def fork_check(argv: list[str] | None = None) -> int:
     """Triage's fork check: stage 1 of the fork detector on one checkout, offline, JSON on stdout.
 
     The door a skill grant names instead of ``fork-lag --offline``. It accepts the checkout and
-    nothing else: no ``--out`` (it never writes a file, so no path a report or checkout steers
-    can be truncated), no ``--config-home`` (the environment's config, never a planted one),
-    and no network flag to drop (always offline). Any other argument is refused (exit 2).
+    nothing else: no ``--out`` (no output path a report or checkout steers), no
+    ``--config-home`` and no network flag (always offline). Any other argument is refused
+    (exit 2). It reads the checkout and writes nothing: no deployment context is loaded, so no
+    local store is created and no pricing or role setting is read.
     """
     ap = argparse.ArgumentParser(
         prog="traust adapters fork-check",
@@ -230,7 +245,7 @@ def fork_check(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("checkout", type=Path, help="the checkout to read (read-only)")
     args = ap.parse_args(argv)
-    return run(lambda: _fork_lag_doc(None, args.checkout, offline=True))
+    return run(lambda: _fork_check_doc(args.checkout))
 
 
 def priv_profile(argv: list[str] | None = None) -> int:

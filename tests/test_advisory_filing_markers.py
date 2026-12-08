@@ -334,7 +334,7 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
     # 95ade912 (ecosystem in the identity) and bb9fd7aa (the source survives Phase 3c)
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
-        "advisory, `dependency.ecosystem`, `dependency.module`, "
+        "advisory, canonical ecosystem (`ecosystem_key`), `dependency.module`, "
         "`dependency.installed_version` and `dependency.fork` are established and equal" in dedupe
     )
     assert "`gap_from: <member id>` in working state (never written to the artifact)" in dedupe
@@ -881,16 +881,16 @@ def test_triage_checks_a_reports_fork_claim_against_the_checkout() -> None:
     # stage 1 of the fork detector, run by triage on --repo, corroborates it
     locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
     assert "**Fork check (input C only).**" in locate
-    assert "-m traust.cli adapters fork-check <repo>`" in locate
+    assert "`traust adapters fork-check <repo>`" in locate
     assert "never open a path the report names to establish a fork" in locate
     assert "`package` equals that module and whose `ecosystem` equals that canonical" in locate
     assert "set working-state `fork: false` and `fork_uncorroborated: true`" in locate
-    assert "Only a detector run that succeeded, on a complete identity, with no matching" in (
+    assert "Only a check that succeeded, on a complete identity, with no matching" in locate
+    assert "When the check fails, can't run or is refused, the claim stands (fail closed" in (
         locate
     )
-    assert "When the detector fails or can't run, the claim stands (fail closed" in locate
     assert "Prepared inputs (A/B/D) carry Core's recorded fork identity" in locate
-    assert "- Bash(python3 *traust* -m traust.cli adapters fork-check:*)" in TRIAGE
+    assert "- Bash(traust adapters fork-check:*)" in TRIAGE
     assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in _flat(
         TRIAGE
     )
@@ -970,8 +970,8 @@ def test_the_fork_check_reads_stdout_and_writes_nothing() -> None:
     # qodo-code-review "Fork checks can overwrite outside files": no --out, so nothing in or
     # near the checkout can redirect a write; the grant only admits the offline form
     locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
-    assert "reading its JSON from stdout" in locate
-    assert "The door takes the checkout and nothing else and never writes a file" in locate
+    assert "reading the fork check's JSON from stdout" in locate
+    assert "The door takes the checkout and nothing else and writes nothing" in locate
     assert "--out ./.triage-state" not in TRIAGE
     assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag:*)" not in TRIAGE
 
@@ -1090,7 +1090,8 @@ def test_the_fork_check_door_runs_the_offline_detector_on_stdout(
     plain = _go_checkout(
         tmp_path, "gadget", "example.org/forkorg/gadget", "https://example.org/forkorg/gadget.git"
     )
-    before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*") if ".git" not in p.parts)
+    # contents, not paths, with .git and the configured store included (88724853)
+    before = _tree_digest(tmp_path)
 
     def check(root: Path) -> dict[str, Any]:
         capsys.readouterr()
@@ -1103,12 +1104,7 @@ def test_the_fork_check_door_runs_the_offline_detector_on_stdout(
         ("example.org/upstreamorg/widget", "go")
     ], found
     assert check(plain)["upstreams"] == []
-    after = sorted(
-        p.relative_to(tmp_path)
-        for p in tmp_path.rglob("*")
-        if ".git" not in p.parts and "store" not in p.parts
-    )
-    assert after == [p for p in before if "store" not in p.parts]
+    assert _tree_digest(tmp_path) == before
 
 
 def test_the_cli_and_the_grant_name_the_fork_check_door() -> None:
@@ -1116,7 +1112,7 @@ def test_the_cli_and_the_grant_name_the_fork_check_door() -> None:
 
     assert "fork-check" in GROUPS["adapters"]
     grants = [line.strip() for line in TRIAGE.splitlines() if "adapters fork-" in line]
-    assert "- Bash(python3 *traust* -m traust.cli adapters fork-check:*)" in grants
+    assert "- Bash(traust adapters fork-check:*)" in grants
     assert not [g for g in grants if g.startswith("- Bash(") and "fork-lag" in g], grants
     assert "adapters fork-lag --offline <repo>" not in TRIAGE
 
@@ -1129,21 +1125,189 @@ def test_the_fork_check_compares_the_reports_ecosystem_in_canonical_form() -> No
 
     from traust_core.v1.providers import osv
 
-    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    canonical = normalize[normalize.index("**Canonical ecosystem (every input shape).**") :]
     enum = json.loads(
         files("traust_contracts").joinpath("enums/v1/ecosystem.json").read_text(encoding="utf-8")
     )["values"]
-    listed = re.search(r"`enums/v1/ecosystem\.json`: ([^)]*)\)", locate)
-    assert listed, locate
+    listed = re.search(r"`enums/v1/ecosystem\.json`: ([^)]*)\)", canonical)
+    assert listed, canonical
     assert re.findall(r"`([a-z]+)`", listed.group(1)) == enum
-    assert "Compare the report's ecosystem in that form: lower-case it" in locate
-    mapped = dict(re.findall(r"`([^`]+)` → `([a-z]+)`", locate))
+    assert "Lower-case the value, and map the OSV spellings" in canonical
+    mapped = dict(re.findall(r"`([^`]+)` → `([a-z]+)`", canonical))
     assert {"crates.io", "RubyGems", "GitHub Actions", "Go", "PyPI"} <= set(mapped)
-    for spelling, canonical in mapped.items():
+    for spelling, value in mapped.items():
         # the OSV spellings map the way Core's own OSV provider maps them
-        assert osv._ECOSYSTEMS[spelling].value == canonical, spelling
-        assert canonical in enum
-    assert "A value that is still not a canonical name is unrecognized: the identity is" in locate
-    assert "incomplete and the claim stands, as for a missing field" in locate
-    assert "working state keeps the report's own `dependency.ecosystem` for provenance" in locate
+        assert osv._ECOSYSTEMS[spelling].value == value, spelling
+        assert value in enum
+    assert "A value that is still not a canonical name is unrecognized" in canonical
+    assert "Working state keeps `dependency.ecosystem` as supplied, for provenance" in canonical
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "its canonical ecosystem (1b's `ecosystem_key`" in locate
+    assert "An unrecognized ecosystem (1b) is incomplete the same way" in locate
     assert "whose `ecosystem` equals that canonical ecosystem" in locate
+
+
+# --- Qodo round at 22235486 -------------------------------------------------------------------
+
+
+def _tree_digest(root: Path) -> dict[str, str]:
+    """Every entry under `root`, .git and any store included: a file's content digest, a link's
+    target, or `dir`; so an in-place overwrite reads as a change (qodo-for-traust-sci 88724853)."""
+    import hashlib
+
+    out: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        rel = str(path.relative_to(root))
+        if path.is_symlink():
+            out[rel] = "-> " + str(path.readlink())
+        elif path.is_file():
+            out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+        else:
+            out[rel] = "dir"
+    return out
+
+
+def _documented_fork_check() -> str:
+    locate = _section(TRIAGE, "### 1c. Locate the target codebase")
+    commands = re.findall(r"`([^`]*adapters fork-check[^`]*)`", locate)
+    assert commands == ["traust adapters fork-check <repo>"], commands
+    return commands[0]
+
+
+def _frontmatter() -> str:
+    assert TRIAGE.startswith("---\n")
+    return TRIAGE[4 : TRIAGE.index("\n---\n", 4)]
+
+
+def _granted(command: str) -> bool:
+    """Claude Code's `Bash(<prefix>:*)` rule: the command is the prefix, or the prefix and a
+    space-separated remainder."""
+    for line in _frontmatter().splitlines():
+        m = re.fullmatch(r"\s*- Bash\((.*):\*\)", line)
+        if m and (command == m.group(1) or command.startswith(m.group(1) + " ")):
+            return True
+    return False
+
+
+def _run_documented_fork_check(checkout: Path, env: dict[str, str]) -> Any:
+    import shlex
+    import subprocess
+    import sys
+
+    argv = shlex.split(_documented_fork_check().replace("<repo>", shlex.quote(str(checkout))))
+    # the installed entry point the grant names, from this interpreter's environment
+    argv[0] = str(Path(sys.executable).parent / argv[0])
+    return subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
+
+
+def _bare_env(tmp_path: Path) -> dict[str, str]:
+    import os
+
+    home = tmp_path / "home"
+    home.mkdir()
+    keep = {k: os.environ[k] for k in ("PATH", "LANG", "SYSTEMROOT") if k in os.environ}
+    return {**keep, "HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}
+
+
+def test_the_documented_fork_check_runs_as_written_and_its_grant_admits_it(
+    tmp_path: Path,
+) -> None:
+    # qodo-for-traust-sci 9192735b: 1c's command put a harness path before python's -m, so it
+    # ran the path as a program, and the grant matched only that form. 1c now names the
+    # installed entry point with the checkout as its only operand, the grant admits exactly
+    # that, and the command, run as written, prints the detector's JSON
+    import json
+
+    command = _documented_fork_check()
+    assert _granted(command.replace("<repo>", "/work/repo"))
+    assert not _granted("python3 /work/traust/x -m traust.cli adapters fork-check /work/repo")
+    fork = _go_checkout(
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
+    )
+    done = _run_documented_fork_check(fork, _bare_env(tmp_path))
+    assert done.returncode == 0, done.stderr
+    doc = json.loads(done.stdout)
+    assert doc["network"] == "skipped"
+    assert [(u["package"], u["ecosystem"]) for u in doc["upstreams"]] == [
+        ("example.org/upstreamorg/widget", "go")
+    ]
+
+
+def test_the_fork_check_writes_nothing_and_needs_no_deployment_config(tmp_path: Path) -> None:
+    # qodo-for-traust-sci 895e58b2: on a fresh home the check created $HOME/.traust before the
+    # detector ran; qodo-code-review "Broken pricing config stops fork checks": it booted the
+    # full context, so a malformed model registry stopped it. It now loads no context: a
+    # fresh home, and a config home with a broken registry, are left byte for byte as found
+    import json
+
+    env = _bare_env(tmp_path)
+    fork = _go_checkout(
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
+    )
+    before = _tree_digest(tmp_path)
+    done = _run_documented_fork_check(fork, env)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["upstreams"][0]["package"] == "example.org/upstreamorg/widget"
+    assert _tree_digest(tmp_path) == before
+    assert not (Path(env["HOME"]) / ".traust").exists()
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "model-registry.yaml").write_text("version: 1\nroles: not-a-mapping\n")
+    before = _tree_digest(tmp_path)
+    done = _run_documented_fork_check(fork, {**env, "TRAUST_CONFIG_HOME": str(config)})
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["upstreams"][0]["package"] == "example.org/upstreamorg/widget"
+    assert _tree_digest(tmp_path) == before
+
+
+def test_the_fork_check_describes_a_staged_answer() -> None:
+    # owner decision 2026-12-08: in a worker the door prints the answer staged on the fresh
+    # clone before the session, so the skill reads it as the checkout as cloned
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "its door prints that staged result for the job's checkout" in locate
+    assert "describes the checkout as cloned; nothing done to the checkout since changes it" in (
+        locate
+    )
+    assert "writes nothing (no output path, no store, no deployment config read)" in locate
+    assert "(or the answer a worker staged on" in _frontmatter()
+
+
+def test_dedupe_and_impact_binding_compare_the_canonical_ecosystem() -> None:
+    # qodo-for-traust-sci 71fd9e0e / qodo-code-review "Triage leaves valid impact rows unbound":
+    # 1c canonicalized the ecosystem only for the fork check, so after a cleared claim a
+    # report's `Go` left a matching `go` row unbound and a `PyPI` package-only finding never
+    # clustered with a `pypi` one. One canonical form now drives every comparison
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    canonical = normalize[normalize.index("**Canonical ecosystem (every input shape).**") :]
+    assert (
+        "Every comparison of a finding's ecosystem uses its canonical form, kept in working "
+        "state as `ecosystem_key`: 1c's fork check, the package-only and gap identities 2a and "
+        "2b merge on, and 2f's row binding" in canonical
+    )
+    assert (
+        "1c keeps the fork claim, 2a and 2b never merge on it, 2f binds no row to it" in canonical
+    )
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "same advisory, canonical ecosystem (1b's `ecosystem_key`)" in package_only
+    assert "A `PyPI` report and a `pypi` one name the same ecosystem" in package_only
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert (
+        "Wherever this phase (2a and 2b) compares an ecosystem, it compares 1b's canonical "
+        "`ecosystem_key`, never the supplied spelling" in dedupe
+    )
+    assert "advisory, canonical ecosystem (`ecosystem_key`), `dependency.module`" in dedupe
+    impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
+    assert "1b's `ecosystem_key` against the row's ecosystem in the same form" in impact
+    assert "a report's `Go` binds a `go` row" in impact
+    assert "an unrecognized ecosystem isn't established, so its rows stay annotations" in impact
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "package its block names, comparing its `ecosystem_key`" in locate
+    assert "canonical form is for this comparison only" not in locate
