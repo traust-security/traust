@@ -6,6 +6,9 @@ from cited changes and refuses what Core wouldn't admit; the admission rules are
 there. The validation emitter carries a confirmed finding's step-cited proposal and withdraws one
 its run doesn't support. Recording a triage shows Core's side: a raise applies at once, a
 lowering waits for a countersign, and evidence another producer owns is refused by the contract.
+Recording a fuzz run shows a crasher beside a challenged vector proposes no severity (D24): Core
+takes it only against a finding with a vector to challenge, and a crasher without one still states
+its severity.
 """
 
 from __future__ import annotations
@@ -371,3 +374,150 @@ def test_a_triage_citing_another_producers_evidence_is_refused(recorded) -> None
     stolen = {"vector": LOWERED, "metrics": [changed("PR", "H", STEP)]}
     with pytest.raises(ValidationError):
         _triage(services, finding_id, url, stolen)
+
+
+# --- recording: a fuzz crasher beside a challenged vector (D24, traust-core#583) -----------
+
+REPRO = "d" * 64
+CRASHED = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:H"  # 9.1 critical
+
+
+def _crasher(finding_id=None, challenged: dict | None = None, severity: str | None = None):
+    """A crasher of FuzzParse. `challenged` is its challenged vector, `severity` its
+    `severity_proposal`; either may be absent."""
+    crasher = {
+        "id": "FuzzParse-001",
+        "harness": "FuzzParse",
+        "title": "parse indexes past the end of its input",
+        "signature": {"crash_class": "index_out_of_range", "stack_hash": "0123456789abcdef"},
+        "reproducer": {"sha256": REPRO, "path": "testdata/fuzz/FuzzParse/0123"},
+        "sanitizer": None,
+        "cwes": ["CWE-129"],
+        "location": {"path": "entry.c", "lines": "25"},
+    }
+    if finding_id is not None:
+        crasher["finding_id"] = str(finding_id)
+    if challenged is not None:
+        crasher["challenged_vector"] = challenged
+    if severity is not None:
+        crasher["severity_proposal"] = severity
+    return crasher
+
+
+def _record_fuzz(tmp_path: Path, url: str, crasher: dict) -> tuple[int, str]:
+    """`traust reporting record --kind fuzz` of a one-crasher run on the fixture commit."""
+    import contextlib
+    import io
+
+    from traust.cli import assessment_record
+
+    report = {
+        "artifact": "fuzz-report",
+        "target": {
+            "id": "challenge-fixture",
+            "language": "go",
+            "harnesses": [
+                {
+                    "name": "FuzzParse",
+                    "engine": "go_native",
+                    "path": "parse_fuzz_test.go",
+                    "duration_seconds": 60,
+                    "execs": 1000,
+                    "outcome": "crashed",
+                }
+            ],
+        },
+        "crashers": [crasher],
+        "coverage": None,
+        "gaps": [],
+    }
+    path = tmp_path / "fuzz-report.json"
+    path.write_text(json.dumps(report))
+    argv = ["--config-home", str(tmp_path / "config"), str(path), "--kind", "fuzz"]
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = assessment_record.main([*argv, "--repo-url", url, "--sha", "a" * 40])
+        except SystemExit as exit_:
+            rc = exit_.code
+    return rc, out.getvalue() + err.getvalue()
+
+
+def _availability(door) -> dict:
+    """The crash's challenge: A:H, citing this crasher's own reproducer."""
+    reproducer = {"kind": "fuzz_reproducer", "crasher": "FuzzParse-001", "sha256": REPRO}
+    return build(door, "fuzz", HIGH, False, [changed("A", "H", reproducer)])
+
+
+def test_a_crasher_challenging_its_finding_records_without_a_severity_proposal(
+    door, recorded, tmp_path
+) -> None:
+    services, _, finding_id, _, url = recorded
+    rc, out = _record_fuzz(tmp_path, url, _crasher(finding_id, _availability(door)))
+    assert rc == 0, out
+    view = services.findings.get(finding_id)
+    challenge = view.cvss.challenge
+    # Core scores the crash's vector; the raise applies at once (D17)
+    assert (challenge.vector, challenge.severity, challenge.status) == (
+        CRASHED,
+        "critical",
+        "applied",
+    )
+    assert view.effective_severity == "critical"
+
+
+def test_a_crasher_proposing_no_severity_needs_a_finding_with_a_vector(
+    door, recorded, tmp_path
+) -> None:
+    services, assessment_id, _, _, url = recorded
+    taken = services.findings.intake.accept(
+        assessment_id,
+        [
+            FindingCandidate(
+                label="f002",
+                repository_id=services.findings.get(recorded[2]).finding.repository_id,
+                title="Header parsed without a length check",
+                locations=(CodeSpan(path="header.c", line=12),),
+                reported_severity=ScannerSeverity.HIGH,
+            )
+        ],
+    )
+    unscored = taken.findings["f002"]
+    before = services.findings.get(unscored)
+    rc, out = _record_fuzz(tmp_path, url, _crasher(unscored, _availability(door)))
+    assert rc != 0
+    assert "no CVSS vector to challenge" in out
+    after = services.findings.get(unscored)
+    # refused whole: the finding keeps its severity and gains no statement
+    assert after.effective_severity == before.effective_severity == "high"
+    assert services.findings.decisions.list_for_finding(unscored) == []
+
+
+def test_a_crasher_without_a_challenge_records_the_severity_it_states(recorded, tmp_path) -> None:
+    from traust_core.v1.models.integrity import FingerprintInput
+
+    services, _, finding_id, _, url = recorded
+    rc, out = _record_fuzz(tmp_path, url, _crasher(severity="medium"))
+    assert rc == 0, out
+    repository_id = services.findings.get(finding_id).finding.repository_id
+    minted = services.findings.intake.match(
+        repository_id,
+        FingerprintInput(repo=url, cwes=("CWE-129",), locations=({"path": "entry.c"},)),
+    )
+    assert minted is not None and minted != finding_id
+    view = services.findings.get(minted)
+    assert (view.occurrence.severity, view.effective_severity) == ("medium", "medium")
+    # and a crasher with neither a challenge nor a stated severity is off the contract
+    rc, out = _record_fuzz(tmp_path, url, _crasher())
+    assert rc == 2 and "severity_proposal" in out
+
+
+def test_the_fuzz_skill_has_a_challenging_crasher_omit_its_severity_proposal() -> None:
+    """The skill builds the crasher: beside a challenged vector it states no severity (D16,
+    D24), and without one it still states `severity_proposal`, which the contract requires."""
+    skill = Path(__file__).resolve().parents[1] / "harnessing/6-fuzz/create-fuzzing/SKILL.md"
+    text = " ".join(skill.read_text().split())
+    assert "`challenged_vector` to the output verbatim and **omit its `severity_proposal`**" in text
+    assert "carries no `challenged_vector` and states its `severity_proposal`" in text
+    # never the old instruction: a proposal stating the challenged vector's band beside it
+    assert "stays the calculator band of the vector being challenged" not in text
