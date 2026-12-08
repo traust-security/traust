@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,11 @@ def _emit(doc: dict, out: Path | None) -> dict:
     if out is None:
         return doc
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # never through a symlink: a checkout-planted link at the output path must not redirect
+    # the write to another file the caller can write (O_NOFOLLOW refuses the last component)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     counts = {k: len(v) for k, v in doc.items() if isinstance(v, list)}
     return {"wrote": str(out), **counts}
 

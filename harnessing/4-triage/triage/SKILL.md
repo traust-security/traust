@@ -49,8 +49,8 @@ allowed-tools:
   - Bash(python3 *traust* -m traust.cli triage record:*)
   - Bash(python3 *traust* -m traust.cli triage render:*)
   - Bash(python3 *traust* -m traust.cli impact export:*)
-  # stage 1 of the fork detector on --repo, offline (1c's fork check on a report's claim)
-  - Bash(python3 *traust* -m traust.cli adapters fork-lag:*)
+  # stage 1 of the fork detector on --repo, offline, JSON on stdout (1c's fork check)
+  - Bash(python3 *traust* -m traust.cli adapters fork-lag --offline:*)
   # the CVSS calculator door; only a vector matching the safe pattern (4b) is passed
   - Bash(python3 *traust* -m traust.cli reporting rate-cvss:*)
   # builds a challenged vector from cited metric changes (4b); it never states a score
@@ -510,6 +510,7 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
+| `dependency.ecosystem` | `dependency.ecosystem` only (copied, never inferred; 1c's fork check and 2a compare it) |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred) |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
 | `dependency.fork` | `dependency.fork` only; copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b (1c's fork check may clear it), so 2a, 2b and 2f all key on the same value |
@@ -598,19 +599,25 @@ marker, or 1b's pre-marker citation shape) is the report's own statement,
 and it withholds every impact row (2f). When any input-C finding's
 working-state `fork` is true, check the claim against the analyzed checkout
 before Phase 2, with stage 1 of the fork detector only (local fork signals:
-no network, no advisory read):
-`python3 <harness>/... -m traust.cli adapters fork-lag <repo> --offline --out ./.triage-state/fork-lag.json`.
-Triage runs it on `--repo` itself; never open a path the report names to
-establish a fork. A claim is corroborated when the artifact's `upstreams[]`
-holds an entry whose `package` equals the finding's `dependency.module` and
-whose `ecosystem` equals its `dependency.ecosystem`, both established. When
-the detector ran and nothing corroborates the claim, set working-state
-`fork: false` and `fork_uncorroborated: true`: the checkout shows no such
-fork, so 2a, 2b and 2f treat the finding as the imported package its block
-names, and its rationale says the fork claim wasn't corroborated. When the
-detector fails or can't run, the claim stands (fail closed: its rows stay
-annotations) and the rationale says the fork wasn't checked. Prepared
-inputs (A/B/D) carry Core's recorded fork identity and skip this check.
+no network, no advisory read), reading its JSON from stdout:
+`python3 <harness>/... -m traust.cli adapters fork-lag --offline <repo>`.
+Never pass `--out`: the check writes nothing, so no path in or near the
+checkout can redirect a write. Triage runs it on `--repo` itself; never
+open a path the report names to establish a fork. The comparison needs the
+finding's `dependency.module` and `dependency.ecosystem` (1b copies both
+from the report's block, never inferred); when either is missing, the
+identity is incomplete and the claim stands (its rows stay annotations,
+and the rationale names the missing field). A claim is corroborated when
+the output's `upstreams[]` holds an entry whose `package` equals that
+module and whose `ecosystem` equals that ecosystem. Only a detector run
+that succeeded, on a complete identity, with no matching entry clears the
+claim: set working-state `fork: false` and `fork_uncorroborated: true`;
+the checkout shows no such fork, so 2a, 2b and 2f treat the finding as the
+imported package its block names, and its rationale says the fork claim
+wasn't corroborated. When the detector fails or can't run, the claim
+stands (fail closed: its rows stay annotations) and the rationale says the
+fork wasn't checked. Prepared inputs (A/B/D) carry Core's recorded fork
+identity and skip this check.
 
 **Checkpoint:** Write tool → `./.triage-state/_chunk.tmp`:
 
@@ -824,10 +831,15 @@ Every later rationale for the canonical (Phase 3c's, the package-only
 fallback's) names that member beside the gap. `identity_conflict` (1b)
 survives a merge the same way: the canonical carries it when any member
 does, so a merge never narrows the identity an impact row is checked
-against. So does an unknown gap (1b `gap_status: unknown`, or no
-`gap_status` on a prepared finding): the canonical carries `gap_status:
-unknown` when any member's gap is unknown, so a merge never lets a row
-refute a member whose gap nobody established. A finding whose identity
+against. An advisory-backed finding whose gap is unknown (1b `gap_status:
+unknown`, or no `gap_status` on a prepared finding) follows the
+undetermined gap's identity rule: it merges only with findings whose
+advisory, ecosystem, module, installed version and fork are established
+and equal to its own, and the canonical then carries `gap_status:
+unknown`. So the unknown gap never reaches a member of another package or
+version, and a merge never lets a row refute the member whose gap nobody
+established. (A finding that isn't advisory-backed binds no impact row,
+so its gap status never limits its merges.) A finding whose identity
 can't be compared stays out of that cluster, so a merge never drops the
 gap that keeps Phase 3c from refuting the match.
 
@@ -877,8 +889,9 @@ Never group two findings that name different advisories, or a fork
 Parse `GROUP:` lines. For each, mark the listed dup ids with
 `verdict: duplicate`, `duplicate_of: <canonical>`, append them to the
 canonical's `absorbed`, and drop them from the working set. Apply 2a's
-undetermined-gap rule first: split a member out of a group it can't join,
-and move a member's gap onto the canonical. Enforce the fork boundary
+gap rules first, for an undetermined gap and an advisory-backed unknown gap
+alike: split a member out of a group it can't join, and move a member's
+gap (or its `gap_status: unknown`) onto the canonical. Enforce the fork boundary
 yourself, whatever the subagent returned: a member whose working-state
 `fork` differs from the canonical's is split out of the group and stays a
 candidate.

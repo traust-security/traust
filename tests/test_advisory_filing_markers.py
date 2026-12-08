@@ -317,7 +317,7 @@ def test_a_dedupe_merge_never_drops_an_undetermined_gap() -> None:
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert "**An undetermined gap survives a merge** (here and in 2b)." in dedupe
     assert "the canonical then carries that `gap`, whichever record it is" in dedupe
-    assert "Apply 2a's undetermined-gap rule first" in dedupe
+    assert "Apply 2a's gap rules first, for an undetermined gap" in dedupe
 
 
 def test_verify_remediation_keeps_a_filed_match_its_row_would_eliminate() -> None:
@@ -842,7 +842,7 @@ def test_an_unknown_gap_blocks_refutation_on_prepared_input() -> None:
 
 def test_an_unknown_gap_survives_a_merge() -> None:
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
-    assert "the canonical carries `gap_status: unknown` when any member's gap is unknown" in dedupe
+    assert "and the canonical then carries `gap_status: unknown`" in dedupe
 
 
 def test_report_input_never_reads_a_converted_items_stated() -> None:
@@ -881,13 +881,16 @@ def test_triage_checks_a_reports_fork_claim_against_the_checkout() -> None:
     # stage 1 of the fork detector, run by triage on --repo, corroborates it
     locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
     assert "**Fork check (input C only).**" in locate
-    assert "-m traust.cli adapters fork-lag <repo> --offline --out" in locate
+    assert "-m traust.cli adapters fork-lag --offline <repo>`" in locate
     assert "never open a path the report names to establish a fork" in locate
-    assert "`package` equals the finding's `dependency.module`" in locate
+    assert "`package` equals that module and whose `ecosystem` equals that ecosystem" in locate
     assert "set working-state `fork: false` and `fork_uncorroborated: true`" in locate
+    assert "Only a detector run that succeeded, on a complete identity, with no matching" in (
+        locate
+    )
     assert "When the detector fails or can't run, the claim stands (fail closed" in locate
     assert "Prepared inputs (A/B/D) carry Core's recorded fork identity" in locate
-    assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag:*)" in TRIAGE
+    assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag --offline:*)" in TRIAGE
     assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in _flat(
         TRIAGE
     )
@@ -958,3 +961,59 @@ def test_cores_prepared_triage_item_carries_the_fork_the_skill_reads() -> None:
     fork = TriageItem.model_fields["fork"]
     assert fork.annotation is bool
     assert fork.default is False
+
+
+# --- Qodo round at d8cad01d -------------------------------------------------------------------
+
+
+def test_the_fork_check_reads_stdout_and_writes_nothing() -> None:
+    # qodo-code-review "Fork checks can overwrite outside files": no --out, so nothing in or
+    # near the checkout can redirect a write; the grant only admits the offline form
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "reading its JSON from stdout" in locate
+    assert "Never pass `--out`: the check writes nothing" in locate
+    assert "--out ./.triage-state" not in TRIAGE
+    assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag:*)" not in TRIAGE
+
+
+def test_the_detector_never_writes_through_a_symlink(tmp_path: Path) -> None:
+    # the adapters' shared emitter refuses a planted link at --out (O_NOFOLLOW)
+    from traust.cli import code_facts
+
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    link = tmp_path / "fork-lag.json"
+    link.symlink_to(victim)
+    with pytest.raises(OSError):
+        code_facts._emit({"upstreams": []}, link)
+    assert victim.read_text() == "keep"
+    plain = tmp_path / "out" / "fork-lag.json"
+    assert code_facts._emit({"upstreams": []}, plain) == {"wrote": str(plain), "upstreams": 0}
+    assert '"upstreams": []' in plain.read_text()
+
+
+def test_an_incomplete_fork_identity_keeps_the_claim() -> None:
+    # qodo-code-review "Forks can be dismissed as imports" / qodo-for-traust-sci 6ece160e: a
+    # legacy fork citation with no ecosystem is never cleared; its rows stay annotations
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "when either is missing, the identity is incomplete and the claim stands" in locate
+    assert "the rationale names the missing field" in locate
+    row = next(
+        line
+        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
+        if line.startswith("| `dependency.ecosystem` |")
+    )
+    assert "`dependency.ecosystem` only (copied, never inferred" in row
+
+
+def test_an_unknown_gap_merges_only_under_the_same_identity() -> None:
+    # qodo-code-review "Unrelated gaps block valid refutations": an unknown gap only reaches a
+    # member of the same advisory, ecosystem, module, installed version and fork
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert (
+        "An advisory-backed finding whose gap is unknown (1b `gap_status: unknown`, or no "
+        "`gap_status` on a prepared finding) follows the undetermined gap's identity rule" in dedupe
+    )
+    assert "the unknown gap never reaches a member of another package or version" in dedupe
+    assert "A finding that isn't advisory-backed binds no impact row" in dedupe
+    assert "for an undetermined gap and an advisory-backed unknown gap alike" in dedupe
