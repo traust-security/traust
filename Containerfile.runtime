@@ -85,8 +85,11 @@ COPY config/     /harness/config/
 COPY docs/       /harness/docs/
 COPY bin/        /harness/bin/
 
+# owner 1001 (the image's USER) + group 0 (every container user's group on
+# OpenShift): writable both as the build-time smoke user (uid 1001, owner)
+# and under runtime arbitrary uids (gid 0, group write).
 RUN mkdir -p /opt/traust-home \
-    && chgrp -R 0 /opt/traust-home && chmod -R g=u /opt/traust-home \
+    && chown -R 1001:0 /opt/traust-home && chmod -R g=u /opt/traust-home \
     && chown -R 1001:1001 /harness
 # Deployment config (traust.yaml, model-registry, …) is mounted, never baked in.
 ENV TRAUST_CONFIG_HOME=/harness/deploy-config
