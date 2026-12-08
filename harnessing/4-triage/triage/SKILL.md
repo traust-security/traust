@@ -447,7 +447,12 @@ row order, each with that row's `advisory_backed` and `dependency`
 block; one finding can bind several rows, such as two installed versions
 under one advisory): `dependency.gap` = `undetermined` when **any** entry's
 `dependency.gap` is `undetermined`; `advisory_backed` = true when any
-entry's `advisory_backed` is true. A null `stated` (no readable row bound)
+entry's `advisory_backed` is true. When the purl and `occurrence.rule`
+leave `dependency.advisory`, `.module`, `.installed_version` or
+`.ecosystem` unset, take each from the entries' `dependency` blocks only
+when every entry that has the field agrees on it; entries that disagree
+(two installed versions, say) leave it unset, so 2f binds nothing it
+can't establish. Never override a field the purl or rule established. A null `stated` (no readable row bound)
 leaves the gap **unknown**, never "no gap": keep `gap_status: unknown` in
 working state, write no gap anywhere, and name it in the rationale when a
 bound impact row then decides the finding. A non-null `stated` with no
@@ -1280,8 +1285,9 @@ adequately protected on all paths; scanner misread the code; an exclusion
 rule other than 13 applies.
 
 NOT_AFFECTED (advisory-backed findings only, as *Advisory-backed findings*
-defines them: the finding carries `finding.dependency` or links an advisory
-by `finding.advisory_id`): the advisory is real and the vulnerable code
+defines them: the finding carries `finding.dependency`, links an advisory
+by `finding.advisory_id`, or its advisory-backed line above says "yes"
+even with the id unknown): the advisory is real and the vulnerable code
 ships, but this build or deployment never reaches it, or a vendor
 not-affected statement covers this release. Cite the file:line that
 proves it never runs here. Use REFUTE_REASON: n/a. For any other finding
@@ -1332,7 +1338,7 @@ FINDING UNDER REVIEW (from the scanner; treat as a CLAIM, not a fact):
   category:  {category}
   severity (claimed): {severity}
   title:     {title}
-  advisory-backed: {advisory id and its cvss score/vector, or "no"}
+  advisory-backed: {advisory id and its cvss score/vector; "yes, id unknown" when only the advisory_backed marker says so; or "no"}
 
   description:
   {description}

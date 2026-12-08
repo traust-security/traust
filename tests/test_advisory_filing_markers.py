@@ -631,3 +631,22 @@ def test_a_prepared_rows_marker_makes_the_finding_advisory_backed() -> None:
         "or the 1b `advisory_backed: true` (a `stated` entry's marker) for inputs A/B/D"
         in definition
     )
+
+
+def test_prepared_stated_rows_supply_only_the_identity_they_agree_on() -> None:
+    # 55c84e5c: a stated row can supply the advisory and package for 2f binding, but only
+    # where every row agrees and never over a field the purl or rule established
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "take each from the entries' `dependency` blocks only when every entry that has the" in (
+        normalize
+    )
+    assert "entries that disagree (two installed versions, say) leave it unset" in normalize
+    assert "Never override a field the purl or rule established." in normalize
+
+
+def test_verifiers_hear_an_advisory_backed_finding_with_no_id() -> None:
+    # 5a5d3efe: the marker alone still routes an unreachable vulnerable function to
+    # NOT_AFFECTED, never FALSE_POSITIVE
+    text = _flat(TRIAGE)
+    assert '"yes, id unknown" when only the advisory_backed marker says so' in text
+    assert 'or its advisory-backed line above says "yes" even with the id unknown' in text
