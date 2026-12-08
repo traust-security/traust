@@ -486,7 +486,7 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
-| `dependency.gap` | `dependency.gap` only (copied, never inferred); a finding carrying a `stated` list (a door item staged in the scan-report shape) takes it from `stated` by the prepared-input rule in 1b |
+| `dependency.gap` | `dependency.gap` only (copied, never inferred). A finding carrying a `stated` list (a door item staged in the scan-report shape) is also `undetermined` when any `stated` entry's `dependency.gap` is; `stated` only ever adds the gap, never clears the finding's own |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
 | `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |

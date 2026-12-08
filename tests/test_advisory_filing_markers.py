@@ -336,6 +336,17 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
 # --- Owner decisions of 2026-12-07 ------------------------------------------------------------
 
 
+def test_a_staged_stated_list_never_clears_a_reports_own_gap() -> None:
+    # 3f2156cb: on report input, `stated` adds an undetermined gap but never removes one
+    row = next(
+        line
+        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
+        if line.startswith("| `dependency.gap` |")
+    )
+    assert "also `undetermined` when any `stated` entry's `dependency.gap` is" in row
+    assert "`stated` only ever adds the gap, never clears the finding's own" in row
+
+
 def test_triage_reads_the_gap_from_a_prepared_item() -> None:
     # decision 1: Core carries each bound row's advisory evidence as the item's `stated`
     normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
@@ -440,8 +451,10 @@ def test_a_fork_advisory_lag_finding_validates() -> None:
     reason="waits for the traust-core re-pin to #582, whose prepared triage items carry the gap",
 )
 def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) -> None:
-    # Qodo 24387a7c: the gap must survive recording and `triage prepare`, the path prepared
-    # triage actually reads, not only exist on the model
+    # Qodo 24387a7c / d8b80696: the gap must survive recording and `triage prepare`, the path
+    # prepared triage actually reads, for EVERY row bound to the finding. Two report rows at
+    # one location and CWE are one Core finding (two installed versions under one advisory):
+    # the first settled, the second undetermined, so a Core that kept only the first row fails.
     import json
 
     import yaml
@@ -455,7 +468,18 @@ def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) ->
     config.mkdir()
     (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
     body = _canonical_report()
-    body["findings"][0].update({"advisory_backed": True, "dependency": UNDETERMINED})
+    settled = {k: v for k, v in UNDETERMINED.items() if k != "gap"}
+    settled.update(classification="affected", installed_version="0.9.0")
+    first = {**body["findings"][0], "advisory_backed": True, "dependency": settled}
+    second = {
+        **body["findings"][0],
+        "id": body["findings"][0]["id"] + "-2",
+        "advisory_backed": True,
+        "dependency": UNDETERMINED,
+    }
+    second.pop("fingerprint", None)
+    first.pop("fingerprint", None)
+    body["findings"] = [first, second, *body["findings"][1:]]
     path = tmp_path / "report.json"
     path.write_text(json.dumps(body))
     rc, out = record(
@@ -472,16 +496,15 @@ def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) ->
     rc, prepared = door(triage.prepare, config, out["id"])
     assert rc == 0, prepared
     items = json.loads(prepared)["items"]
-    rows = [row for item in items for row in (item.get("stated") or [])]
-    # the bound row states both markers, exactly as the report filed them
-    assert any(
-        row.get("advisory_backed") is True
-        and (row.get("dependency") or {}).get("gap") == "undetermined"
-        for row in rows
-    ), rows
+    [advisory] = [item for item in items if item["finding"]["title"] == first["title"]]
+    # every bound row, in row order, each stating both markers as the report filed them
+    assert [
+        (row["advisory_backed"], row["dependency"]["installed_version"], row["dependency"]["gap"])
+        for row in advisory["stated"]
+    ] == [(True, "0.9.0", None), (True, "1.0.0", "undetermined")]
     # a code finding the report filed binds its row too: a one-row list, never null, and
     # that row states neither marker (a known absence of a gap)
-    plain = [item for item in items if item["finding"]["title"] != body["findings"][0]["title"]]
+    plain = [item for item in items if item["finding"]["title"] != first["title"]]
     assert plain and all(
         item["stated"] == [{"advisory_backed": None, "dependency": None}] for item in plain
     ), plain
