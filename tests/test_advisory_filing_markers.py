@@ -337,12 +337,16 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
 
 
 def test_triage_reads_the_gap_from_a_prepared_item() -> None:
-    # decision 1: Core carries the gap on prepared triage items (traust-core#582)
+    # decision 1: Core carries each bound row's advisory evidence as the item's `stated`
     normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
-    assert "`dependency.gap` = the item's `dependency.gap` (traust-core#582" in normalize
-    assert "never inferred, so Phase 3c's undetermined-filing rule holds for prepared input" in (
-        normalize
-    )
+    assert "the gap and the marker from the item's `stated` (traust-core#582" in normalize
+    # several bound rows: any undetermined row makes the finding undetermined
+    assert "`dependency.gap` = `undetermined` when **any** entry's `dependency.gap` is" in normalize
+    assert "`advisory_backed` = true when any entry's `advisory_backed` is true" in normalize
+    # null stated is unknown, never a known absence
+    assert "A null `stated` (no readable row bound) leaves the gap **unknown**, never" in normalize
+    assert "keep `gap_status: unknown` in working state, write no gap anywhere" in normalize
+    assert "A non-null `stated` with no undetermined entry is a known absence" in normalize
 
 
 @pytest.mark.xfail(
@@ -351,17 +355,26 @@ def test_triage_reads_the_gap_from_a_prepared_item() -> None:
     reason="waits for the traust-core re-pin to #582, whose prepared triage items carry the gap",
 )
 def test_cores_prepared_triage_item_carries_the_gap_the_skill_reads() -> None:
-    # the field the triage skill names must be the one Core's prepared item has
+    # the shape the triage skill names must be the one Core's prepared item has:
+    # items[].stated, None or a tuple of rows, each with advisory_backed and dependency.gap
+    import typing
+
     from traust_core.v1.models.findings import TriageItem
 
-    dependency = TriageItem.model_fields.get("dependency")
-    assert dependency is not None, "TriageItem has no `dependency` for the skill to read"
-    annotation = dependency.annotation
-    block = next(
-        (a for a in getattr(annotation, "__args__", (annotation,)) if hasattr(a, "model_fields")),
-        None,
-    )
-    assert block is not None and "gap" in block.model_fields
+    stated = TriageItem.model_fields.get("stated")
+    assert stated is not None, "TriageItem has no `stated` for the skill to read"
+    assert stated.default is None  # absent means unknown, never an empty known list
+
+    def models(annotation: Any) -> list[Any]:
+        found = [annotation] if hasattr(annotation, "model_fields") else []
+        for arg in typing.get_args(annotation):
+            found += models(arg)
+        return found
+
+    [row] = {m for m in models(stated.annotation)}
+    assert "advisory_backed" in row.model_fields
+    [block] = {m for m in models(row.model_fields["dependency"].annotation)}
+    assert "gap" in block.model_fields
 
 
 FORK_LAG = _flat(AUDITS["secure-code-audit"])
@@ -458,8 +471,20 @@ def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) ->
     assert rc == 0, out
     rc, prepared = door(triage.prepare, config, out["id"])
     assert rc == 0, prepared
-    gaps = [(item.get("dependency") or {}).get("gap") for item in json.loads(prepared)["items"]]
-    assert "undetermined" in gaps
+    items = json.loads(prepared)["items"]
+    rows = [row for item in items for row in (item.get("stated") or [])]
+    # the bound row states both markers, exactly as the report filed them
+    assert any(
+        row.get("advisory_backed") is True
+        and (row.get("dependency") or {}).get("gap") == "undetermined"
+        for row in rows
+    ), rows
+    # a code finding the report filed binds its row too: a one-row list, never null, and
+    # that row states neither marker (a known absence of a gap)
+    plain = [item for item in items if item["finding"]["title"] != body["findings"][0]["title"]]
+    assert plain and all(
+        item["stated"] == [{"advisory_backed": None, "dependency": None}] for item in plain
+    ), plain
 
 
 def test_triage_keeps_source_findings_from_a_report() -> None:

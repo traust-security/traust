@@ -441,10 +441,19 @@ Core's ecosystem names: `golang` → `go`, `gem` → `ruby`, and `npm`,
 written. A type outside that list leaves the ecosystem unset. When no
 location is a purl, leave all three unset (the prepared item names no
 package or version, so its impact rows stay annotations, 2f);
-`dependency.gap` = the item's `dependency.gap` (traust-core#582: Core
-carries the gap the filing report gave the finding), copied only from that structured field and never
-inferred, so Phase 3c's undetermined-filing rule holds for prepared input
-too; `category` = `occurrence.rule`; and **`fingerprint` +
+the gap and the marker from the item's `stated` (traust-core#582: one
+entry per row of the assessment's report or scan bound to the finding, in
+row order, each with that row's `advisory_backed` and `dependency`
+block; one finding can bind several rows, such as two installed versions
+under one advisory): `dependency.gap` = `undetermined` when **any** entry's
+`dependency.gap` is `undetermined`; `advisory_backed` = true when any
+entry's `advisory_backed` is true. A null `stated` (no readable row bound)
+leaves the gap **unknown**, never "no gap": keep `gap_status: unknown` in
+working state, write no gap anywhere, and name it in the rationale when a
+bound impact row then decides the finding. A non-null `stated` with no
+undetermined entry is a known absence. Copy only from these structured
+fields, never inferred, so Phase 3c's undetermined-filing rule holds for
+prepared input too; `category` = `occurrence.rule`; and **`fingerprint` +
 `fingerprint_algo` copied from `finding`, unchanged, onto the triage
 finding** (6e matches verdicts to recorded findings by them). Keep the
 item's `precedents` for 2g.
@@ -477,7 +486,7 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
-| `dependency.gap` | `dependency.gap` only (copied, never inferred) |
+| `dependency.gap` | `dependency.gap` only (copied, never inferred); a finding carrying a `stated` list (a door item staged in the scan-report shape) takes it from `stated` by the prepared-input rule in 1b |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
 | `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |
