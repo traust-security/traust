@@ -89,6 +89,10 @@ RUN chown -R 1001:1001 /harness
 # Deployment config (traust.yaml, model-registry, …) is mounted, never baked in.
 ENV TRAUST_CONFIG_HOME=/harness/deploy-config
 ENV HARNESS_ROOT=/harness
+# A writable HOME: core's logging mkdirs $HOME/.traust, and ubi9's USER 1001
+# leaves HOME unwritable (/ or /home/1001) under an arbitrary OpenShift uid —
+# the hi/python images give /tmp for free; this image must say it.
+ENV HOME=/tmp
 ENV PATH="/opt/traust/.venv/bin:/opt/traust-engine/bin:${PATH}"
 
 # --- Smoke test: the pinned Python stack imports and reports itself, as the runtime user ---
