@@ -61,7 +61,11 @@ What the view shows (core computes these from recorded state):
 4. Validation coverage (attempted / total checks), shown as a coverage meter
    so validated and unvalidated populations are never conflated.
 5. Each target's latest recorded fuzz run: crashers ranked by CVSS then
-   proposed severity, pattern hit-rates, and the surfaces left unfuzzed.
+   proposed severity, pattern hit-rates, and the surfaces left unfuzzed. A
+   crasher that recorded no `severity_proposal` (one carrying a challenged
+   vector may omit it) has `severity` `null`, rendered `—`, and ranks after
+   a proposed one at equal CVSS. One that recorded a proposal beside its
+   challenge, as older runs did, keeps that proposal.
 
 ### Step 2 — Report back
 
