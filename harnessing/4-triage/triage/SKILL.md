@@ -447,7 +447,9 @@ row order, each with that row's `advisory_backed` and `dependency`
 block; one finding can bind several rows, such as two installed versions
 under one advisory): `dependency.gap` = `undetermined` when **any** entry's
 `dependency.gap` is `undetermined`; `advisory_backed` = true when any
-entry's `advisory_backed` is true. When the purl and `occurrence.rule`
+entry's `advisory_backed` is true; `dependency.fork` = true when the item's
+`finding.fork` is true or any entry's `dependency.fork` is true
+(traust-contracts#215). When the purl and `occurrence.rule`
 leave `dependency.advisory`, `.module`, `.installed_version` or
 `.ecosystem` unset, take each from the entries' `dependency` blocks only
 when every entry that has the field agrees on it; entries that disagree
@@ -493,6 +495,7 @@ canonical):
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred). A finding carrying a `stated` list (a door item staged in the scan-report shape) is also `undetermined` when any `stated` entry's `dependency.gap` is; `stated` only ever adds the gap, never clears the finding's own |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
+| `dependency.fork` | `dependency.fork` only (copied, never inferred; absent is false, an imported package) |
 | `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |
 | `description`   | `details`, `report`, `body`, `evidence`                  |
@@ -710,8 +713,9 @@ its bound impact row are the evidence. Through every phase:
 - **1c:** it isn't sampled, and an all-package batch doesn't stop.
 - **2a:** it is clustered only with other package-only findings of the
   same advisory, `dependency.ecosystem`, `dependency.module` and
-  `dependency.installed_version`, all four established and equal; file and
-  line are never compared.
+  `dependency.installed_version`, all four established and equal, and the
+  same `dependency.fork` (absent counts as false); file and line are never
+  compared.
   Distinct packages or versions under one advisory keep separate verdicts.
 - **2b:** it is never sent to the semantic pass. A judgement that two
   packages are "the same" isn't evidence; only 2a's exact identity merges
@@ -742,11 +746,14 @@ Cluster findings where all of:
 - same `category` (case-insensitive, punctuation stripped), AND
 - `line` numbers within 10 of each other. Both-missing matches; one-side-
   missing does NOT (a line-less record must not absorb a located one), AND
-- the same `advisory` id, when either finding names one.
+- the same `advisory` id, when either finding names one, AND
+- the same `dependency.fork` (absent counts as false): a fork and an
+  imported copy of one package are two findings with different fixes
+  (traust-contracts#215), never duplicates.
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
-advisory, ecosystem, module and installed version.
+advisory, ecosystem, module, installed version and fork marker.
 
 Within each cluster, the canonical is the record with the fewest
 `missing_fields`; ties break to lowest `id`. Every other member gets
@@ -755,8 +762,9 @@ the working set. Record duplicate ids on the canonical as `absorbed: [...]`.
 
 **An undetermined gap survives a merge** (here and in 2b). A finding
 carrying `dependency.gap: undetermined` merges only with findings whose
-advisory, `dependency.ecosystem`, `dependency.module` and
-`dependency.installed_version` are established and equal to its own; the
+advisory, `dependency.ecosystem`, `dependency.module`,
+`dependency.installed_version` and `dependency.fork` are established and
+equal to its own; the
 canonical then carries that `gap`, whichever record it is, plus
 `gap_from: <member id>` in working state (never written to the artifact).
 Every later rationale for the canonical (Phase 3c's, the package-only
@@ -803,7 +811,8 @@ specific / best-described finding as canonical. No prose.
 CANDIDATES:
 {one line per surviving finding: "f003 | src/auth.py:112 | sql_injection | advisory: <id or none> | User lookup concatenates name into query"}
 
-Never group two findings that name different advisories.
+Never group two findings that name different advisories, or a fork
+(`dependency.fork: true`) with an imported-package finding.
 ```
 
 Parse `GROUP:` lines. For each, mark the listed dup ids with
@@ -971,11 +980,13 @@ If the artifact exists:
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
    any field is missing, the row is an annotation only. So is every row
-   for a fork advisory-lag finding: its `source_findings` names the
-   `fork-advisory-lag` artifact and its `dependency` carries no
-   `classification`, `evidence_level`, `impact_artifact` or `gap` (the
-   shape the pre-scan's block always has; a claim carrying either is
-   judged as an imported-package match). Its `dependency` names the
+   for a fork: a finding whose `dependency.fork` is true
+   (traust-contracts#215, set by secure-code-audit's fork advisory-lag
+   findings; for a report that predates the marker, one whose
+   `source_findings` names the `fork-advisory-lag` artifact and whose
+   `dependency` carries no `classification`, `evidence_level`,
+   `impact_artifact` or `gap`). A fork is never `not_imported`: the code is
+   in the repository whatever the dependency graph says. Its `dependency` names the
    upstream the checkout forks or vendors, code this commit ships as its
    own, never an imported package an impact row could clear. The guard
    only ever withholds a refutation, so the cited votes or a person

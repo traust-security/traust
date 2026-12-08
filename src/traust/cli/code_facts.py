@@ -155,9 +155,10 @@ def sanitizers(argv: list[str] | None = None) -> int:
 def fork_lag_dependencies(fork: ForkLagFact) -> list[dict[str, Any]]:
     """Each in-range advisory on a detected upstream as the `finding.dependency` block the
     audit files it with (secure-code-audit, fork advisory-lag pre-scan): the advisory, the
-    forked upstream's package, its ecosystem and tracked version, and the advisory's own range
-    and fix for that package, computed by traust-core, never typed. No impact row stands behind
-    it, so the block carries no classification, evidence level, artifact or gap."""
+    forked upstream's package, its ecosystem and tracked version, the advisory's own range and
+    fix for that package (computed by traust-core, never typed), and the fork marker. No
+    impact row stands behind it, so the block carries no classification, evidence level,
+    artifact or gap."""
     out: list[dict[str, Any]] = []
     for upstream in fork.upstreams:
         for advisory in upstream.advisories:
@@ -165,6 +166,8 @@ def fork_lag_dependencies(fork: ForkLagFact) -> list[dict[str, Any]]:
                 "advisory": str(advisory.identifier),
                 "module": upstream.package,
                 "ecosystem": str(upstream.ecosystem),
+                # forked or vendored code, never an imported package (traust-contracts#215)
+                "fork": True,
             }
             if upstream.tracked_version is not None:
                 dependency["installed_version"] = str(upstream.tracked_version)

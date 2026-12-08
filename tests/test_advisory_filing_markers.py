@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from traust_contracts.v1.models.finding import DependencyProvenance
 from traust_core.v1.models.dependencies import MatchDependency
 
 from tests.test_impact_doors import home
@@ -28,6 +29,8 @@ AUDITS = {
 # the pinned traust-core's match block carries the contract's gap only once it pins
 # traust-contracts#213 and the Core report-checks PR
 CORE_CARRIES_GAP = "gap" in MatchDependency.model_fields
+# ...and the fork marker once it pins traust-contracts#215
+CORE_CARRIES_FORK = "fork" in DependencyProvenance.model_fields
 
 
 def _flat(text: str) -> str:
@@ -326,8 +329,8 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
     # 95ade912 (ecosystem in the identity) and bb9fd7aa (the source survives Phase 3c)
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
-        "advisory, `dependency.ecosystem`, `dependency.module` and "
-        "`dependency.installed_version` are established and equal" in dedupe
+        "advisory, `dependency.ecosystem`, `dependency.module`, "
+        "`dependency.installed_version` and `dependency.fork` are established and equal" in dedupe
     )
     assert "`gap_from: <member id>` in working state (never written to the artifact)" in dedupe
     assert "names that member beside the gap" in dedupe
@@ -394,27 +397,28 @@ FORK_LAG = _flat(AUDITS["secure-code-audit"])
 def test_fork_advisory_lag_findings_carry_the_marker_and_a_copied_block() -> None:
     # decision 2: a fork advisory-lag finding is advisory-backed with a dependency block
     start = FORK_LAG.index("They are advisory-backed")
-    rule = FORK_LAG[start : start + 1200]
+    rule = FORK_LAG[start : FORK_LAG.index("3. **Judge every candidate", start)]
     # 6dcaa415: the inner block, never the wrapping entry
     assert "`advisory_backed: true` and, as its `dependency`, the inner `dependency` object" in rule
     assert (
         "`dependencies[]` entry for that upstream and advisory, verbatim (never the entry" in rule
     )
-    assert "`vulnerable_range` and `fixed_version` for that package), never typed" in rule
+    assert "`fixed_version` for that package, and `fork: true`), never typed" in rule
     assert "carries no `classification`, `evidence_level`, `impact_artifact` or `gap`" in rule
     assert "`fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`" in rule
 
 
 def test_triage_binds_no_impact_row_to_a_fork_advisory_lag_finding() -> None:
     text = _flat(TRIAGE)
+    # traust-contracts#215: the structured marker decides; the citation shape is the fallback
+    # for a report that predates it (d4e6ddd5: the citation alone is never enough)
+    assert "So is every row for a fork: a finding whose `dependency.fork` is true" in text
+    assert "for a report that predates the marker, one whose `source_findings` names the" in text
     assert (
-        "So is every row for a fork advisory-lag finding: its `source_findings` names the" in text
+        "whose `dependency` carries no `classification`, `evidence_level`, `impact_artifact` "
+        "or `gap`" in text
     )
-    # d4e6ddd5: the citation alone isn't enough; the block must have the pre-scan's shape
-    assert (
-        "its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or "
-        "`gap`" in text
-    )
+    assert "A fork is never `not_imported`" in text
     assert "it never refutes, eliminates or lowers anything" in text
 
 
@@ -425,9 +429,9 @@ def test_the_report_structure_marker_covers_fork_advisory_lag() -> None:
 
 
 @pytest.mark.xfail(
-    not CORE_CARRIES_GAP,
+    not (CORE_CARRIES_GAP and CORE_CARRIES_FORK),
     strict=True,
-    reason="waits for the traust-core re-pin: the pinned report schema has no advisory_backed",
+    reason="waits for the traust-core re-pin: no advisory_backed (#213) or dependency.fork (#215)",
 )
 def test_a_fork_advisory_lag_finding_validates() -> None:
     from traust_core.v1.contracts import schema_errors
@@ -574,6 +578,7 @@ def test_the_fork_lag_pre_scan_emits_each_findings_dependency_block() -> None:
             "installed_version": "1.4.0",
             "vulnerable_range": first["dependency"]["vulnerable_range"],
             "fixed_version": "1.4.2",
+            "fork": True,
         },
     }
     assert "1.4.2" in first["dependency"]["vulnerable_range"]
@@ -582,6 +587,7 @@ def test_the_fork_lag_pre_scan_emits_each_findings_dependency_block() -> None:
         "advisory": "GO-2026-0001",
         "module": "example.org/other/project",
         "ecosystem": "go",
+        "fork": True,
     }
     for entry in (first, second):
         assert not {"classification", "evidence_level", "impact_artifact", "gap"} & set(
@@ -589,8 +595,12 @@ def test_the_fork_lag_pre_scan_emits_each_findings_dependency_block() -> None:
         )
 
 
+@pytest.mark.xfail(
+    not CORE_CARRIES_FORK,
+    strict=True,
+    reason="waits for the traust-core re-pin to traust-contracts#215: no dependency.fork",
+)
 def test_the_fork_lag_block_validates_as_a_finding_dependency() -> None:
-    # passes on today's pin: the block alone is the existing finding.dependency shape
     from traust_core.v1.contracts import schema_errors
 
     from traust.cli.code_facts import fork_lag_dependencies
@@ -650,3 +660,49 @@ def test_verifiers_hear_an_advisory_backed_finding_with_no_id() -> None:
     text = _flat(TRIAGE)
     assert '"yes, id unknown" when only the advisory_backed marker says so' in text
     assert 'or its advisory-backed line above says "yes" even with the id unknown' in text
+
+
+# --- traust-contracts#215: the fork marker ----------------------------------------------------
+
+
+def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
+    # qodo-for-traust-sci 8e408540 on traust-contracts#215: fork joins every dedupe key
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "- the same `dependency.fork` (absent counts as false): a fork and an imported" in (
+        dedupe
+    )
+    assert "same advisory, ecosystem, module, installed version and fork marker" in dedupe
+    assert "or a fork (`dependency.fork: true`) with an imported-package finding" in dedupe
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "and the same `dependency.fork` (absent counts as false)" in package_only
+
+
+def test_triage_reads_the_fork_marker_from_reports_and_prepared_items() -> None:
+    normalize = _section(TRIAGE, "### 1b. Normalize fields")
+    assert any(
+        line.startswith("| `dependency.fork` | `dependency.fork` only")
+        for line in normalize.splitlines()
+    )
+    assert (
+        "`dependency.fork` = true when the item's `finding.fork` is true or any entry's "
+        "`dependency.fork` is true" in _flat(normalize)
+    )
+
+
+def test_the_report_structure_names_the_fork_marker() -> None:
+    fields = _section(REPORT_STRUCTURE, "## Finding object fields")
+    row = next(line for line in fields.splitlines() if line.startswith("| `dependency` |"))
+    assert "Its `fork: true` marks forked or vendored code" in row
+    assert "never eliminated as `not_imported`" in row
+
+
+@pytest.mark.xfail(
+    not CORE_CARRIES_FORK,
+    strict=True,
+    reason="waits for the traust-core re-pin to traust-contracts#215 and Core's fork identity",
+)
+def test_cores_prepared_triage_item_carries_the_fork_marker_the_skill_reads() -> None:
+    # the skill reads `finding.fork` or a stated row's `dependency.fork`: Core must carry one
+    from traust_core.v1.models.findings import Finding, FindingDependency
+
+    assert "fork" in Finding.model_fields or "fork" in FindingDependency.model_fields
