@@ -338,17 +338,17 @@ Use when the user asks to remediate, patch, fix, or produce a code fix for a sec
 
 - **Stage:** ⑦ Remediation
 - **Tier:** `primary`
-- **Invoke:** `/remediate-finding`
+- **Invoke:** `/remediate-finding` — arguments: `<work-item> | <remediation-input> --prepared-input --repo PATH --output FILE [--finding UUID] [--product SLUG]`
 - **Skill:** [harnessing/7-remediate/remediate-finding/SKILL.md](../harnessing/7-remediate/remediate-finding/SKILL.md)
 - **Produces / consumes:** [Integrations](../harnessing/7-remediate/remediate-finding/SKILL.md#integrations)
 
 ## verify-remediation
 
-Verify previous security findings against patched source, using an original report or a read-only native executor input with Core finding identities. Performs targeted root-cause and regression review with real before/after evidence, then authors a schema-gated verification report. Native execution leaves recording to the caller; Core owns subsequent validity judgments.
+Verify previous security findings against patched source, using an original report or Core's read-only prepared verification input with Core finding identities. Performs targeted root-cause and regression review with real before/after evidence, then authors a schema-gated verification report. Prepared-input runs leave recording to the caller; Core owns subsequent validity judgments.
 
 - **Stage:** ⑧ Verification
 - **Tier:** `primary`
-- **Invoke:** `/verify-remediation` — arguments: `<report> <patched-repo> | --native-input FILE --repo PATH --output FILE [--source-report FILE]`
+- **Invoke:** `/verify-remediation` — arguments: `<report> <patched-repo> | <verification-input> --prepared-input --repo PATH --output FILE [--finding UUID]`
 - **Skill:** [harnessing/8-verify/verify-remediation/SKILL.md](../harnessing/8-verify/verify-remediation/SKILL.md)
 - **Produces / consumes:** [Integrations](../harnessing/8-verify/verify-remediation/SKILL.md#integrations)
 

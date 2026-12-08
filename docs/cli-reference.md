@@ -673,32 +673,27 @@ source labels, and skips intake/prepare/record. The external SDK caller records
 the original canonically gated output. Full field handling is in the
 [triage skill](../harnessing/4-triage/triage/SKILL.md#1a-detect-input-shape).
 
-### Native verification producer input
+### Prepared remediation and verification input
 
-The existing verification skill accepts the worker's read-only native
-executor input:
+`/remediate-finding` and `/verify-remediation` take a trusted caller's
+already prepared Core input the same way, as a skill flag after the
+positional path:
 
 ```text
-/verify-remediation --native-input /workspace/results/<repo>-core-input.json --repo /tmp/repos/<repo> --output /workspace/results/<repo>-verification.json
+/remediate-finding /staged/<repo>-remediation-input.json --prepared-input --repo /staged/checkout --output /staged/<repo>-<finding>-remediation.json [--finding <uuid>]
+/verify-remediation /staged/<repo>-verification-input.json --prepared-input --repo /staged/patched-checkout --output /staged/<repo>-verification.json [--finding <uuid>]
 ```
 
-Its runtime fields are `subject` (patched native subject), `source_subject`
-(original subject with source SHA/assessment), `findings` (assigned Core
-`FindingView[]`), and `source_bindings` (original artifact label to UUID).
-The source artifact defaults to the staged sibling `<repo>-security-audit.json`;
-`--source-report FILE` selects another already staged source explicitly.
-The producer authors `verified_findings[].original_id` from the supplied
-`findings[].finding.id`, not the artifact's old label. Timeline and
-existing-finding coverage references use that same UUID. This is distinct
-from triage, which must not invent `orig_id` from a native UUID.
-
-Original/patch SHAs, before/after code and per-finding root-cause diffs remain
-actual source evidence. Missing source/binding/severity data is reported,
-never manufactured. Native mode skips Core DB lookups, scanner intake,
-DB-backed differential and recording; the final original JSON still passes
-`traust reporting validate OUTPUT --schema verification`. The installed
-verification schema has no `canonical_write` fragment. The external SDK
-caller records the original bytes through Core's existing admission gates.
+The files are Core's `RemediationInput` (`traust remediation prepare`) and
+`VerificationInput` (`traust remediation verify-prepare`), byte for byte.
+Both skills read them as [prepared-input.md](prepared-input.md) describes:
+`subject.sha` is the audited commit, the findings are the
+`items[].finding` views, and every output row names a finding by
+`items[].finding.finding.id`. A verification checks the checkout at
+`work_item.fix_commit` and takes its source evidence from the items
+themselves, so no audit report is staged. Neither mode calls Core, commits,
+pushes or records: the caller records the original output through its SDK,
+after `traust reporting validate OUTPUT --schema remediation|verification`.
 
 ## Authentication and finding statements
 
