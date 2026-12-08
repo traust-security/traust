@@ -306,7 +306,9 @@ are traust-contracts' own: the `finding.dependency` block, the
        pre-scan that failed, such as `coverage_unknown` for a checkout
        without a lockfile). Its matches are unknown, never none; the other
        scanners' matches are still filed. The run exits 3 while one is
-       listed.
+       listed. It is that pre-scan's gap: record the failure once, from
+       this entry, in place of the one the failed pre-scan step added
+       (keep that one only when adjudication didn't run).
    - **A row counts only when its commit is the source the audited artifact
      ships:** the audited repository's commit, or an image's `vcs-ref`.
      Adjudicate against that commit only. A row for another commit, such as
@@ -321,7 +323,10 @@ are traust-contracts' own: the `finding.dependency` block, the
      that carries CVSS.
    - The adjudication file is a scratch intermediate; never place it in the
      findings tree.
-   - **Read its `status` and `analyzed`.** `complete` (exit 0): record
+   - **Read its `status` and `analyzed`** for the impact-analysis step, and
+     `coverage_gaps` for scanner coverage, separately: exit 3 with `status:
+     complete` is a usable output whose analyses all ran while a scanner
+     input didn't scan, so file its results either way. `complete`: record
      `deterministic_steps["impact-analysis"]` as `"ran"`. `degraded` (exit
      3): an advisory's analysis didn't run; record `"degraded: <advisories>"`
      with a `coverage_gaps` entry naming each `not analysed` advisory and its

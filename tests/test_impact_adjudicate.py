@@ -462,3 +462,27 @@ def test_a_failed_osv_scan_alone_is_its_gap_never_zero_findings(
     assert (rc, doc["findings"], len(doc["coverage_gaps"])) == (3, [], 1)
     rc, clean = adjudicate(home, "--read-only", "--osv", str(osv(tmp_path, candidate("4.17.20"))))
     assert (rc, clean["coverage_gaps"], clean["scanner_gaps"]) == (0, [], [])
+
+
+def test_a_scanner_gap_beside_analyses_that_all_ran_is_a_complete_usable_output(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    out = tmp_path / "adjudication.json"
+    rc, _ = adjudicate(
+        home,
+        "--osv",
+        str(failed_osv(tmp_path)),
+        "--grype",
+        str(grype(tmp_path, "4.17.20")),
+        "--analyze",
+        "-o",
+        str(out),
+    )
+    doc = json.loads(out.read_text())
+    assert (rc, doc["status"]) == (3, "complete")  # every analysis ran; the OSV input didn't
+    assert doc["analyzed"] == [{"advisory": LODASH.identifier, "status": "1 recorded"}]
+    [finding] = doc["findings"]
+    assert finding["scanners"] == ["sbom-grype"]
+    assert [g["tool"] for g in doc["coverage_gaps"]] == ["osv-scanner"]
