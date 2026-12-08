@@ -218,13 +218,15 @@ def fork_lag(argv: list[str] | None = None) -> int:
 
 
 def _fork_check_doc(checkout: Path) -> dict:
-    """Stage 1 of the fork detector alone: the same document as ``fork-lag --offline``, built
-    without the deployment context. It loads no config, model registry or feed and opens no
-    store, so it writes nothing and a broken deployment setting can't stop it.
-    NEED(core: a context-free door for stage-1 fork detection)"""
-    from traust_core.v1.providers.fork_lag import detect
+    """Stage 1 of the fork detector alone: the same document as ``fork-lag --offline``, through
+    Core's code-facts service on a bare Context, not the deployment's. It reads no config home,
+    model registry or feed, and its store is an in-memory database that is never bootstrapped,
+    so nothing is written (no local store) and no deployment setting can stop it. Offline, the
+    service reads nothing but the checkout."""
+    from traust_core.v1.context import Config, Context
 
-    fork = detect(checkout)
+    bare = Context(Config.model_validate({"database": {"url": "sqlite://"}}))
+    fork = bare.services().code_facts.fork_lag(ToolRequest(workspace=checkout), offline=True)
     doc = fork.model_dump(mode="json")
     doc["dependencies"] = fork_lag_dependencies(fork)
     return doc
