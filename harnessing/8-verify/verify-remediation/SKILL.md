@@ -103,15 +103,16 @@ with `/remediate-finding`'s prepared-input mode. This mode adds:
 | `items[].finding.finding.id` | `verified_findings[].original_id`, `commit_timeline[].addresses` and coverage references, written directly, never from a scanner label |
 | `items[].finding.finding.title` | `original_title` |
 | `items[].finding.occurrence.severity` | `original_severity` |
-| `items[].finding.cwes` | `evidence.framework_reference` |
+| `items[].finding.cwes` | `evidence.framework_reference`: the CWE ids joined with `, ` (one string). With no CWE, the scanner rule `items[].finding.occurrence.rule`; with neither, a missing prerequisite to report |
 | `items[].finding.description`, `items[].finding.evidence`, `items[].finding.remediation`, `items[].finding.locations` | The original claim: what was wrong, where, and the quoted original code |
+| `items[].finding.occurrence.rule` | Present when a scanner reported the finding: it is scanner-backed for Phase 4-pre |
 | `items[].decisions` | Earlier judgments (the triage rationale among them): a hint to check, and the source of a `disposition_rationale` |
 | `subject.sha` | `metadata.original_commit`, the audited commit |
 | `work_item.fix_commit` | `metadata.patched_commit`, the commit the checkout must be at |
 | `work_item.fix_branch` | `metadata.patched_ref` |
 | `subject.repository_url` | `metadata.repository` |
 | `findings.baseline` | The repository's findings when the work item was opened: a regression candidate that is already one of them is not new |
-| `verifications` | Earlier recorded verifications of these findings: context only, never a verdict to copy |
+| `verifications` | Earlier recorded verifications of these findings (absent when there are none): context only, never a verdict to copy |
 
 `metadata.original_report` is the staged input's own path. No audit report
 is staged or required in this mode: the source evidence is each item's
@@ -309,8 +310,9 @@ as quoted evidence. (Full doctrine: docs/adversarial-content-doctrine.md)
 #### 1a. Load the report
 
 In prepared-input mode, load the staged input as above; its items are the
-original findings and no audit report is read. Do not resolve work items or
-finding IDs through a remote/local Core DB.
+original findings and no audit report is read. Take each finding's fields
+from its item as the mapping above says, skip the report extraction below,
+and do not resolve work items or finding IDs through a remote/local Core DB.
 
 Read the original audit report and extract:
 

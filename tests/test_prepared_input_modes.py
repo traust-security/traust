@@ -57,12 +57,24 @@ def _models(annotation: object) -> list[type[pydantic.BaseModel]]:
     return [m for arg in typing.get_args(annotation) for m in _models(arg)]
 
 
+def _is_sequence(annotation: object) -> bool:
+    if typing.get_origin(annotation) in (tuple, list):
+        return True
+    return any(_is_sequence(a) for a in typing.get_args(annotation) if a is not type(None))
+
+
 def _resolves(path: str, root: type[pydantic.BaseModel]) -> bool:
+    """`a[].b` resolves when `a` is a sequence of models with a `b`; a segment that is a
+    sequence must say `[]` unless it is the last (the field itself is named)."""
     current = [root]
-    for segment in path.split("."):
+    segments = path.split(".")
+    for i, segment in enumerate(segments):
         field = segment.removesuffix("[]")
         hits = [c.model_fields[field] for c in current if field in c.model_fields]
         if not hits:
+            return False
+        sequence = any(_is_sequence(f.annotation) for f in hits)
+        if segment.endswith("[]") != sequence and (segment.endswith("[]") or i < len(segments) - 1):
             return False
         current = [m for f in hits for m in _models(f.annotation)]
     return True
@@ -70,6 +82,19 @@ def _resolves(path: str, root: type[pydantic.BaseModel]) -> bool:
 
 def _paths(text: str) -> set[str]:
     return set(_PATH.findall(text))
+
+
+def _input_rows(text: str) -> str:
+    """The mode's input table rows: there `fork.*` names the input's fork, not the report's."""
+    return "\n".join(line for line in text.splitlines() if line.startswith("| `"))
+
+
+def test_the_resolver_refuses_a_path_that_misstates_an_array():
+    assert _resolves("items[].finding.finding.id", VerificationInput)
+    assert _resolves("work_item.finding_ids", VerificationInput)
+    assert not _resolves("items[].finding[].finding.id", VerificationInput)
+    assert not _resolves("items.finding.finding.id", VerificationInput)
+    assert not _resolves("subject[].sha", VerificationInput)
 
 
 @pytest.mark.parametrize("name", sorted(MODES))
@@ -92,6 +117,7 @@ def test_the_unproduced_native_input_shape_is_gone():
 def test_every_path_a_mode_reads_is_a_core_field(name):
     model = MODES[name]
     paths = _paths(_section(name))
+    paths |= set(re.findall(r"`(fork\.[A-Za-z_]+)`", _input_rows(_section(name))))
     assert paths, "the mode names no input field"
     assert [p for p in sorted(paths) if not _resolves(p, model)] == []
 
@@ -124,3 +150,23 @@ def test_verification_reads_the_patched_commit_from_the_work_item():
     assert row, "metadata.patched_commit must come from work_item.fix_commit"
     assert re.search(r"^\| `subject\.sha` \| `metadata\.original_commit`", section, re.M)
     assert "`metadata.original_report` is the staged input's own path" in section
+
+
+def test_a_root_field_core_defaults_may_be_absent():
+    """An SDK caller omits a defaulted field it holds empty (`verifications`); the shared
+    reading must not refuse that input as a missing root field."""
+    rule = SHARED.read_text(encoding="utf-8").split("2. **Identities", 1)[0]
+    for model in MODES.values():
+        for field, info in model.model_fields.items():
+            if not info.is_required():
+                assert f"`{field}`" in rule, field
+
+
+def test_remediation_can_run_the_checks_it_prescribes():
+    """The mode confirms HEAD with rev-parse and never lets a diff driver from the target run."""
+    assert "Bash(git -C * rev-parse:*)" in _frontmatter("remediate-finding")["allowed-tools"]
+    section = " ".join(_section("remediate-finding").split())
+    diffs = re.findall(r"git -C <repo> diff[^`]*", section)
+    assert diffs and all("--no-ext-diff --no-textconv" in d for d in diffs), diffs
+    assert all("--untracked-files=all" in s for s in re.findall(r"git -C <repo> status[^`]*", section))
+    assert "run_checks.sh" in section and "Never run `run_checks.sh`" in section

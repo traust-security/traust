@@ -17,6 +17,8 @@ allowed-tools:
   - Bash(git -C * diff:*)
   - Bash(git -C * status:*)
   - Bash(git -C * log:*)
+  # prepared-input mode: confirm the caller's checkout is the audited commit
+  - Bash(git -C * rev-parse:*)
   # Read-only git only, `-C <dir>` forms included: no `git add` / `git
   # commit` / `git checkout` grant in any shape, by design (followup ask E). The agent never
   # creates git objects — push_fix.sh commits a file-level snapshot of the
@@ -121,7 +123,8 @@ with `/verify-remediation`'s prepared-input mode. This mode adds:
 | `items[].strategy` | The preferred strategy for its class (Phase 3 table) |
 | `items[].validation` | Its latest recorded validation; null when never validated |
 | `items[].remediation_hint` | The audit's `remediation` suggestion |
-| `fork` / `fix_branch` | The private fork (`url`, `host`, `visibility`) and the branch the caller pushes to |
+| `fork.url` / `fork.host` / `fork.visibility` / `fork.owner` | The private fork the caller pushes to |
+| `fix_branch` | The branch the caller pushes to |
 | `committer` | The caller's commit identity; this skill commits nothing |
 | `subject.repository_url` / `subject.sha` | The audited repository and commit |
 | `work_item.tracker` | Its tracker issue: a `jira` system's `ref` is a Jira key |
@@ -133,12 +136,34 @@ substitute another ref.
 **No Core access, commits or pushes in prepared-input mode.** Skip Phase 1
 (the caller staged the checkout and resolved the fork), Phase 4d and
 Phase 6 (`push_fix.sh`, `record`, `progress`), and Phase 5's `assemble`.
-Phases 2, 3 and 4 run as written; Phase 4's checks run through the
-lane's toolchain door where `run_checks.sh` is unavailable. Phase 5b
-reviews `git -C <repo> diff` of the worktree. A REJECT blocks the caller's
-packaging as it blocks the push: put every file this session changed back
-to its content before the session, and record REJECT and the reason in
-`notes`.
+Phases 2, 3 and 4 run as written, with these differences:
+
+- **The checkout is the caller's.** Run Phase 4's checks only through the
+  caller's toolchain door (`harness-run toolchain` on the worker lanes).
+  Never run `run_checks.sh` on it: that script sanitizes the checkout's git
+  metadata in place. Where the caller provides no door, record an honest
+  `skip` for each check. Target code may have changed the checkout's git
+  configuration during the checks, so every diff of the checkout this mode
+  runs passes `--no-ext-diff --no-textconv`, and no diff driver it
+  configured ever runs.
+- **Scope is this session's edits.** Before the first edit, record which
+  files the worktree already changes against `subject.sha`
+  (`git -C <repo> status --porcelain --untracked-files=all`): with
+  `--finding`, these are the caller's patches for earlier findings, and they
+  aren't this report's. Keep the content of every file you read before
+  editing it.
+- **Phase 2 is per item.** An item already fixed at `subject.sha` is left out
+  of the patch and named in `notes`. The report is `abandoned` only when every
+  item in scope is already fixed.
+- **Phase 5b reviews exactly this session's edits:** `git -C <repo> diff
+  --no-ext-diff --no-textconv HEAD -- <file>` for each tracked file you
+  edited (staged changes included), and the full content of each file you
+  created. A REJECT blocks the caller's packaging as it blocks the push. Put
+  every file you edited back to the content you kept, and record REJECT and
+  the reason in `notes`.
+- **Untracking is declared in the report** as a `change_type: "deleted"`
+  row (see "Untracking a file is declarable" below). The caller stages those
+  rows; nothing here deletes a file.
 
 Author the report yourself with the fields `assemble` writes, read from
 the input:
@@ -158,28 +183,39 @@ the input:
   `logical_product` from `--product`. Without `--product`, use the
   repository's name, the last path segment of `subject.repository_url`.
 - `title`: `<repository name> — automated remediation for <first finding's title>`.
-- `fork`: `url`, `host` and `visibility` from the input's `fork`,
+- `fork`: `fork.url`, `fork.host` and `fork.visibility` from the input,
   `upstream_remote` from `subject.repository_url`, `base_ref` and
   `base_commit` from `subject.sha`, and `fix_branch` from `fix_branch`.
-  Leave out `fix_commit`: the caller's commit doesn't exist yet, and the
-  caller attests it.
+  Leave out `fix_commit`: the caller's commit doesn't exist yet.
 - `patch`: Phase 3's `strategy`, `rationale`, `behaviour_change`,
-  `residual_risk` and `tests_added`. Take `files_changed` and `diffstat`
-  from the worktree's change against `subject.sha`: `git -C <repo> diff
-  --numstat` for tracked files and `git -C <repo> status --porcelain` for
-  added ones. Leave out `diff_path` and `diff_sha256`: the caller packages
-  the diff.
-- `checks` from Phase 4, and `summary`: `status` is `checks_failed` when
-  any check failed or errored, else `checks_passed`, and `abandoned` on
-  Phase 2's already-fixed path. Never write `patched`, `pr_opened` or
-  `merged`: those are the caller's facts once it commits and pushes.
-  `findings_addressed` counts the items in scope.
+  `residual_risk` and `tests_added`. `files_changed` lists exactly the files
+  this session edited, created or declared removed. Take their counts from
+  `git -C <repo> diff --no-ext-diff --no-textconv --numstat HEAD -- <file>`
+  for tracked files, and from the line count for created files. A file the
+  worktree already changed before the session counts its earlier change
+  too: name it in `notes`. `diffstat` totals those rows. On the
+  `abandoned` path, use `assemble`'s row: `{"path": "(no changes)",
+  "change_type": "modified", "additions": 0, "deletions": 0}`, with a
+  diffstat of 1 file. Leave out `diff_path` and `diff_sha256`: the caller
+  packages the diff.
+- `checks` from Phase 4, and on the `abandoned` path one honest `skip`
+  check that names why none ran (the schema requires one). `summary.status`
+  is `checks_failed` when any check failed or errored, `checks_passed` when
+  at least one passed and none failed, and `patched` when none ran or every
+  one skipped (Core's own rule: none run leaves it `patched`). It is
+  `abandoned` on Phase 2's already-fixed path. Never write `pr_opened`,
+  `merged` or a revalidation status. `findings_addressed` counts the items
+  this patch addresses.
 
 Validate the report at `--output` with
 `python3 -m traust.cli reporting validate --schema contracts/schemas/remediation.schema.json <output>`
 (the lane's packaged `reporting validate` door where it provides one), and
 fix every error before finishing. Leave the staged input and the checkout's
-`.git` untouched. The caller records the original report through its SDK.
+`.git` untouched. The caller commits the worktree, adds that commit as the
+report's `fork.fix_commit` (with the fork facts it attests), pushes, and
+records the report through its SDK. A report recorded without
+`fork.fix_commit` leaves the work item with no fix commit, and a later
+prepared verification of it stops at its input check.
 
 ### Work-item mode
 
