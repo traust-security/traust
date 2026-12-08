@@ -466,7 +466,12 @@ version, or an advisory id or package it couldn't read). `--analyze` runs
 `impact analyze` for the commit for every matched advisory first; without it,
 a match with no recorded analysis is a finding, never an elimination. Its
 `status` is `complete`, `not_analysed` (no `--analyze`) or `degraded` (exit 3:
-an advisory's analysis failed, and its matches stay findings). `--read-only`
+an advisory's analysis failed, and its matches stay findings). A scanner input
+whose run didn't scan (an OSV document whose status is `failed`) never blocks the
+others: their matches are filed, and the input is listed in `coverage_gaps` (the
+report's `metadata.additional.coverage_gaps` shape; `scanner_gaps` keeps each in
+full, with its D11 `gap` and failure reason). The run exits 3 while one is listed.
+`--read-only`
 writes nothing to traust-core: it reads a commit Core already holds (and
 refuses one it doesn't, registering nothing), keeps no advisory it looks up,
 and refuses `--analyze` and `--scan`. `/vuln-scan` runs it this way.

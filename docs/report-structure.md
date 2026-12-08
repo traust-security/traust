@@ -301,6 +301,25 @@ are traust-contracts' own: the `finding.dependency` block, the
      - Each `dependency_audit[]` lead is a `dependency_audit` entry with a
        `coverage_gaps` entry naming its `reason`: no installed version, or
        an advisory id, ecosystem or package the adjudicator couldn't read.
+     - Each `coverage_gaps[]` entry is a `metadata.additional.coverage_gaps`
+       entry, verbatim: a scanner input whose run didn't scan (an OSV
+       pre-scan that failed, such as `coverage_unknown` for a checkout
+       without a lockfile). Its matches are unknown, never none; the other
+       scanners' matches are still filed. The run exits 3 while one is
+       listed. It is the same failure as the pre-scan's own gap, so the
+       report records it once: the pre-scan step's entry, with its scope
+       (an image's language packages, say), stands, and this entry is added
+       only when the report has none for that scanner's input. Only the
+       pre-scan step changes it. When a rerun of that pre-scan succeeds for
+       the same input, remove the earlier gap for that input (and only it;
+       other inputs' gaps stay), then adjudicate the rerun's output. When
+       a rerun recovers only part of the coverage (exit 3, `degraded`),
+       replace the earlier gap for that input with the rerun's narrower
+       one (the lookups or manifests it still didn't answer), so a
+       recovered scan is never still recorded as scanning nothing; then
+       adjudicate the rerun's output. Adjudication output, or
+       its absence, never adds a second entry or removes one: a grype-only
+       adjudication leaves the OSV gap in place.
    - **A row counts only when its commit is the source the audited artifact
      ships:** the audited repository's commit, or an image's `vcs-ref`.
      Adjudicate against that commit only. A row for another commit, such as
@@ -315,7 +334,10 @@ are traust-contracts' own: the `finding.dependency` block, the
      that carries CVSS.
    - The adjudication file is a scratch intermediate; never place it in the
      findings tree.
-   - **Read its `status` and `analyzed`.** `complete` (exit 0): record
+   - **Read its `status` and `analyzed`** for the impact-analysis step, and
+     `coverage_gaps` for scanner coverage, separately: exit 3 with `status:
+     complete` is a usable output whose analyses all ran while a scanner
+     input didn't scan, so file its results either way. `complete`: record
      `deterministic_steps["impact-analysis"]` as `"ran"`. `degraded` (exit
      3): an advisory's analysis didn't run; record `"degraded: <advisories>"`
      with a `coverage_gaps` entry naming each `not analysed` advisory and its
