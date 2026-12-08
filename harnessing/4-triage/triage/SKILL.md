@@ -583,7 +583,8 @@ published advisory (CVE-, GHSA- or another OSV id) matched to a dependency,
 package or image, or to advisory-lag in the repo's own forked or vendored
 code: the prepared item's `finding.advisory_id` (Core's advisory link;
 `finding.advisory_match` is only how sure that link is, `confirmed` or
-`probable`) for inputs A/B/D, or the 1b `dependency.advisory` field or
+`probable`) or the 1b `advisory_backed: true` (a `stated` entry's marker)
+for inputs A/B/D, or the 1b `dependency.advisory` field or
 `advisory_backed: true` for input C (the report's `finding.dependency`
 block and its marker). The advisory's id string
 comes from `occurrence.rule` when that is an advisory id, else from the

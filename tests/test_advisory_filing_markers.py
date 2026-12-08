@@ -621,3 +621,13 @@ def test_the_fork_lag_cli_prints_the_dependency_blocks(
         "example.org/upstream/project",
         "example.org/other/project",
     ]
+
+
+def test_a_prepared_rows_marker_makes_the_finding_advisory_backed() -> None:
+    # qodo-code-review traust#501 "Triage ignores prepared advisory flags": the definition the
+    # advisory rules (cited votes, package-only routing) key on counts the stated marker too
+    definition = _flat(_section(TRIAGE, "## Advisory-backed findings"))
+    assert (
+        "or the 1b `advisory_backed: true` (a `stated` entry's marker) for inputs A/B/D"
+        in definition
+    )
