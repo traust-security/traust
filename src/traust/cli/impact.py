@@ -409,7 +409,7 @@ def adjudicate(argv: list[str] | None = None) -> int:
         else:
             repo = services.portfolio.register_repository(url, False)
             ref_id = register_commit(services, repo.id, args.sha, args.branch).id
-        matches, leads, gaps = exposure.scanner_matches(
+        matches, leads, gaps = exposure.scanner_inputs(
             osv=osv, grype=grype, govulncheck=govulncheck
         )
         analyzed: list[dict[str, str]] = []
