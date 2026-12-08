@@ -49,6 +49,8 @@ allowed-tools:
   - Bash(python3 *traust* -m traust.cli triage record:*)
   - Bash(python3 *traust* -m traust.cli triage render:*)
   - Bash(python3 *traust* -m traust.cli impact export:*)
+  # stage 1 of the fork detector on --repo, offline (1c's fork check on a report's claim)
+  - Bash(python3 *traust* -m traust.cli adapters fork-lag:*)
   # the CVSS calculator door; only a vector matching the safe pattern (4b) is passed
   - Bash(python3 *traust* -m traust.cli reporting rate-cvss:*)
   # builds a challenged vector from cited metric changes (4b); it never states a score
@@ -117,7 +119,8 @@ harness scripts: `check_citations.py` (pre-vote gate, 2c),
 `query_index.py` (symbol index, 2d + verifiers),
 `traust triage check` (post-vote evidence lint on traust-core, 6b2),
 `traust reporting validate --schema triage --canonical-write`
-  (final serialized new-output contract gate, 6c), and traust-core's triage
+  (final serialized new-output contract gate, 6c), `traust adapters fork-lag
+  --offline` (1c's fork check: local fork signals only), and traust-core's triage
 doors: `traust triage intake` (scanner output in, 1a), `traust triage
 prepare` (the input with precedents, 1a and 2g), `traust triage render`
 (deterministic Markdown, 6d) and `traust triage record` (decisions, 6e). The deterministic tools
@@ -304,7 +307,10 @@ envelope or a scanner report. Its root fields are `subject`, `findings`,
   `assessment_id` (the source assessment, nullable in the native DTO).
 - `findings`: native `FindingContext` (`baseline`, `precedents`).
 - `prepared_at`: Core's timestamp; `assessor`: Core's source assessor label.
-- `items[]`: native `finding`, `occurrence`, `locations`, `precedents`.
+- `items[]`: native `finding`, `occurrence`, `locations`, `precedents`,
+  and, once Core carries them, `stated` (each bound report row's
+  `advisory_backed` and `dependency`, traust-core#582) and `fork`
+  (traust-core#592); 1b reads both.
   `finding` supplies `id`, `repository_id`, `fingerprint`,
   `fingerprint_algo`, nullable `kind`, `title` and any native advisory fields;
   `occurrence` supplies its own `id`, `finding_id`, `assessment_id`,
@@ -448,7 +454,8 @@ block; one finding can bind several rows, such as two installed versions
 under one advisory): `dependency.gap` = `undetermined` when **any** entry's
 `dependency.gap` is `undetermined`; `advisory_backed` = true when any
 entry's `advisory_backed` is true; `dependency.fork` = true when the item's
-`finding.fork` is true or any entry's `dependency.fork` is true
+own `fork` is true (traust-core#592's `TriageItem.fork`; Core never
+serializes a `finding.fork`) or any entry's `dependency.fork` is true
 (traust-contracts#215). When the purl and `occurrence.rule`
 leave `dependency.advisory`, `.module`, `.installed_version` or
 `.ecosystem` unset, take each from the entries' `dependency` blocks only
@@ -458,11 +465,17 @@ purl or rule established. Set `identity_conflict: true` in working state
 whenever the entries disagree on any of the four fields, or one disagrees
 with a value the purl or rule established, whichever fields were unset:
 it makes every impact row an annotation only in 2f, so one ecosystem's or
-one version's row never decides a finding that spans several. A null `stated` (no readable row bound)
-leaves the gap **unknown**, never "no gap": keep `gap_status: unknown` in
-working state, write no gap anywhere, and name it in the rationale when a
-bound impact row then decides the finding. A non-null `stated` with no
-undetermined entry is a known absence. Copy only from these structured
+one version's row never decides a finding that spans several. A null `stated` (Core bound no
+report row) leaves the gap **unknown**, never "no gap": keep `gap_status:
+unknown` in working state and write no gap anywhere. **An unknown gap blocks
+refutation exactly as `undetermined` does** (fail closed): a
+`version_not_in_range` or `not_imported` row is an annotation only, and the
+cited votes or a person decide ([Advisory-backed
+findings](#advisory-backed-findings), item 2); the rationale names the
+unknown gap beside the row. A non-null `stated` with no undetermined entry
+is a known absence, `gap_status: none`: on inputs A/B/D it is the only gap
+an impact row may refute. A prepared finding without `gap_status` (a
+checkpoint from before this rule) counts as unknown. Copy only from these structured
 fields, never inferred, so Phase 3c's undetermined-filing rule holds for
 prepared input too; `category` = `occurrence.rule`; and **`fingerprint` +
 `fingerprint_algo` copied from `finding`, unchanged, onto the triage
@@ -497,15 +510,23 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
-| `dependency.gap` | `dependency.gap` only (copied, never inferred). A finding carrying a `stated` list (a door item staged in the scan-report shape) is also `undetermined` when any `stated` entry's `dependency.gap` is; `stated` only ever adds the gap, never clears the finding's own |
+| `dependency.gap` | `dependency.gap` only (copied, never inferred) |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
-| `dependency.fork` | `dependency.fork`, or a staged door item's top-level `fork` (Core's `finding.fork`) or any of its `stated` entries' `dependency.fork`; copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b, so 2a, 2b and 2f all key on the same value |
+| `dependency.fork` | `dependency.fork` only; copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b (1c's fork check may clear it), so 2a, 2b and 2f all key on the same value |
 | `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |
 | `description`   | `details`, `report`, `body`, `evidence`                  |
 | `exploit_scenario` | `attack_scenario`, `poc`, `reproduction`              |
 | `preconditions` | `requirements`, `assumptions`                            |
 | `recommendation`| `fix`, `remediation`, `mitigation`                       |
+
+Input (C) never reads `stated`. A record carrying one is a Core prepared
+item converted to the report shape; prepared items are triaged in
+`--prepared-input` mode (input D), where 1b reads every bound row. Here
+its rows aren't read, so the identity an impact row would be checked
+against isn't established: set `identity_conflict: true` and `gap_status:
+unknown` on it, so every impact row is an annotation only (2f), and say in
+the rationale that the record's bound rows were not read.
 
 For every input shape, preserve a supplied canonical finding `kind`
 (`weakness` or `vulnerability`) through normalization and checkpoints.
@@ -571,6 +592,25 @@ suffix you can see. When the batch has no file-bearing finding (every finding
 is package-only), there is nothing to resolve: record `"path_resolution":
 "none: package-only"` and continue. A genuinely empty admitted batch has no
 paths to locate; skip this check and follow the zero-finding contract in 1a.
+
+**Fork check (input C only).** A report's fork claim (its `dependency.fork`
+marker, or 1b's pre-marker citation shape) is the report's own statement,
+and it withholds every impact row (2f). When any input-C finding's
+working-state `fork` is true, check the claim against the analyzed checkout
+before Phase 2, with stage 1 of the fork detector only (local fork signals:
+no network, no advisory read):
+`python3 <harness>/... -m traust.cli adapters fork-lag <repo> --offline --out ./.triage-state/fork-lag.json`.
+Triage runs it on `--repo` itself; never open a path the report names to
+establish a fork. A claim is corroborated when the artifact's `upstreams[]`
+holds an entry whose `package` equals the finding's `dependency.module` and
+whose `ecosystem` equals its `dependency.ecosystem`, both established. When
+the detector ran and nothing corroborates the claim, set working-state
+`fork: false` and `fork_uncorroborated: true`: the checkout shows no such
+fork, so 2a, 2b and 2f treat the finding as the imported package its block
+names, and its rationale says the fork claim wasn't corroborated. When the
+detector fails or can't run, the claim stands (fail closed: its rows stay
+annotations) and the rationale says the fork wasn't checked. Prepared
+inputs (A/B/D) carry Core's recorded fork identity and skip this check.
 
 **Checkpoint:** Write tool → `./.triage-state/_chunk.tmp`:
 
@@ -641,7 +681,7 @@ symbol lists). It informs the verifiers, whose cited votes decide.
 
    | Bound impact row | Fields |
    |---|---|
-   | `classification: version_not_in_range` or `not_imported` (the claim is wrong: the matched version or package isn't what ships), on a finding whose `dependency.gap` isn't `undetermined` | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
+   | `classification: version_not_in_range` or `not_imported` (the claim is wrong: the matched version or package isn't what ships), on a finding whose `dependency.gap` isn't `undetermined` and whose gap isn't unknown (1b: on inputs A/B/D only `gap_status: none`) | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
    | a vendor not-affected statement for this release, or a shipped NVR at or past the fixed NVR (the issue is real but doesn't apply here) | `verdict: not_affected`, `refute_reasons: []`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
 
    **An undetermined filing is never refuted by its row.** A finding whose
@@ -653,6 +693,13 @@ symbol lists). It informs the verifiers, whose cited votes decide.
    is an annotation for the verifiers, never bound evidence: it sets no
    field, and the cited votes decide (step 3). The rationale names the gap
    and the row.
+
+   **Nor is a finding whose gap is unknown.** On inputs A/B/D, a prepared
+   item whose `stated` is null bound no report row, so nothing shows the
+   adjudicator settled the match (1b `gap_status: unknown`). Its
+   `version_not_in_range` or `not_imported` row is an annotation exactly
+   like an undetermined filing's: it sets no field, the cited votes or a
+   person decide, and the rationale names the unknown gap and the row.
 
 3. **Then the votes, counting only cited ones (Phase 3c).** The published
    score stands; triage's job is to try to disprove it. A vote counts when
@@ -730,13 +777,14 @@ its bound impact row are the evidence. Through every phase:
   code citation. Its outcome is checkpointed like a tallied candidate (a
   `checkpoint shard` write, so its id is in `shards_done`), so a sharded
   run resumes and consolidates. 3c applies its bound impact row by the bound-row table in [Advisory-backed findings](#advisory-backed-findings) (item 2). With no
-  bound row, or with a row that sets no field there (an undetermined
-  filing's `version_not_in_range` or `not_imported` row), it is `verdict: undetermined`, `verify_verdict:
+  bound row, or with a row that sets no field there (the `version_not_in_range`
+  or `not_imported` row of an undetermined filing or of an unknown gap), it is `verdict: undetermined`, `verify_verdict:
   needs_manual_test`, `confidence: null` (no counted votes, as in
   Advisory-backed findings), `severity: null`. With no row, the rationale
   says no source location and no bound impact row exist; with an
   undetermined filing's row, it cites that row as an annotation and names
-  the `dependency.gap` that keeps it from refuting the match. The published
+  the `dependency.gap` that keeps it from refuting the match, and with an
+  unknown gap's row it names the unknown gap the same way. The published
   band stands for a person to decide.
 
 ## Phase 2: Deduplicate (before verification)
@@ -776,7 +824,10 @@ Every later rationale for the canonical (Phase 3c's, the package-only
 fallback's) names that member beside the gap. `identity_conflict` (1b)
 survives a merge the same way: the canonical carries it when any member
 does, so a merge never narrows the identity an impact row is checked
-against. A finding whose identity
+against. So does an unknown gap (1b `gap_status: unknown`, or no
+`gap_status` on a prepared finding): the canonical carries `gap_status:
+unknown` when any member's gap is unknown, so a merge never lets a row
+refute a member whose gap nobody established. A finding whose identity
 can't be compared stays out of that cluster, so a merge never drops the
 gap that keeps Phase 3c from refuting the match.
 
@@ -992,7 +1043,7 @@ If the artifact exists:
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
    any field is missing, or the finding carries `identity_conflict: true`
    (1b), the row is an annotation only. So is every row
-   for a fork: a finding whose working-state `fork` (1b) is true
+   for a fork: a finding whose working-state `fork` (1b, after 1c's fork check) is true
    (traust-contracts#215's `dependency.fork`, set by secure-code-audit's
    fork advisory-lag findings; for a report that predates the marker, one
    whose `source_findings` names the `fork-advisory-lag` artifact and whose
@@ -1004,7 +1055,8 @@ If the artifact exists:
    only ever withholds a refutation, so the cited votes or a person
    decide; it never refutes, eliminates or lowers anything. So is a
    `version_not_in_range` or `not_imported` row for a finding whose
-   `dependency.gap` is `undetermined` ([Advisory-backed
+   `dependency.gap` is `undetermined`, or whose gap is unknown (1b: on
+   inputs A/B/D anything but `gap_status: none`) ([Advisory-backed
    findings](#advisory-backed-findings), item 2).
 4. Attach the export's portfolio counts and each matching row's
    classification/evidence to Phase 3b. Native ranges, feature descriptions
@@ -1361,7 +1413,7 @@ FINDING UNDER REVIEW (from the scanner; treat as a CLAIM, not a fact):
   category:  {category}
   severity (claimed): {severity}
   title:     {title}
-  advisory-backed: {advisory id and its cvss score/vector; "yes, id unknown" when only the advisory_backed marker says so; or "no"}
+  advisory-backed: {advisory id and its cvss score/vector; "yes, id unknown" for any advisory-backed finding (the Definition in Advisory-backed findings: a native advisory link, a stated or report marker, or a dependency advisory) without a published id string; "no" only for a finding that isn't advisory-backed}
 
   description:
   {description}
@@ -1453,7 +1505,7 @@ End with EXACTLY:
   RATIONALE: <2-5 sentences, file:line cited>
 
 FINDING: {id} {file}:{line} {category} (claimed {severity})
-ADVISORY-BACKED: {advisory id; "yes, id unknown" when only the advisory_backed marker says so; or "no"}
+ADVISORY-BACKED: {advisory id; "yes, id unknown" for any advisory-backed finding (Definition: a native advisory link, a stated or report marker, or a dependency advisory) without a published id string; "no" only for a finding that isn't advisory-backed}
 {title}
 {description}
 Vote {k}/{N}. Independent; do not seek other votes.
@@ -2372,7 +2424,9 @@ unattributed run is a calibration gap.
 **Consumes:** `<repo>-security-audit.json` (or `*-vuln-findings.json` /
 generic scanner JSON) as the finding source; `<repo>-threat-model.md`
 for environment context; `*-impact-analysis.json` from
-`analysis-results/impact/` (Phase 2f); precedents from `traust triage prepare`
+`analysis-results/impact/` (Phase 2f); stage 1 of `traust adapters fork-lag`
+(`--offline`, run by triage itself on `--repo`) for 1c's fork check on a
+report's fork claim; precedents from `traust triage prepare`
 (Phase 2g), or the same native `TriageInput` staged read-only by a trusted
 caller with `--prepared-input` (input D; no in-process intake/prepare/record).
 Admission is kind-specific: successful canonical

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from traust_contracts.v1.models.finding import DependencyProvenance
 from traust_core.v1.models.dependencies import MatchDependency
+from traust_core.v1.models.findings import TriageItem
 
 from tests.test_impact_doors import home
 from traust.cli import impact
@@ -31,6 +32,8 @@ AUDITS = {
 CORE_CARRIES_GAP = "gap" in MatchDependency.model_fields
 # ...and the fork marker once it pins traust-contracts#215
 CORE_CARRIES_FORK = "fork" in DependencyProvenance.model_fields
+# ...and the prepared item's own fork marker once it pins traust-core#592
+CORE_ITEM_CARRIES_FORK = "fork" in TriageItem.model_fields
 
 
 def _flat(text: str) -> str:
@@ -101,8 +104,10 @@ def test_triage_reads_the_gap_and_the_marker_from_a_report() -> None:
     }
     assert rows == {"`dependency.gap`", "`advisory_backed`"}
     # a 2f row for an undetermined filing binds nothing, and a package-only one stays undetermined
-    assert "`dependency.gap` is `undetermined` ([Advisory-backed" in TRIAGE
-    assert "an undetermined filing's `version_not_in_range` or `not_imported` row" in _flat(TRIAGE)
+    assert "`dependency.gap` is `undetermined`, or whose gap is unknown" in _flat(TRIAGE)
+    assert "the `version_not_in_range` or `not_imported` row of an undetermined filing" in _flat(
+        TRIAGE
+    )
 
 
 def test_the_report_structure_triage_row_keeps_an_undetermined_filing() -> None:
@@ -339,17 +344,6 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
 # --- Owner decisions of 2026-12-07 ------------------------------------------------------------
 
 
-def test_a_staged_stated_list_never_clears_a_reports_own_gap() -> None:
-    # 3f2156cb: on report input, `stated` adds an undetermined gap but never removes one
-    row = next(
-        line
-        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
-        if line.startswith("| `dependency.gap` |")
-    )
-    assert "also `undetermined` when any `stated` entry's `dependency.gap` is" in row
-    assert "`stated` only ever adds the gap, never clears the finding's own" in row
-
-
 def test_triage_reads_the_gap_from_a_prepared_item() -> None:
     # decision 1: Core carries each bound row's advisory evidence as the item's `stated`
     normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
@@ -358,8 +352,10 @@ def test_triage_reads_the_gap_from_a_prepared_item() -> None:
     assert "`dependency.gap` = `undetermined` when **any** entry's `dependency.gap` is" in normalize
     assert "`advisory_backed` = true when any entry's `advisory_backed` is true" in normalize
     # null stated is unknown, never a known absence
-    assert "A null `stated` (no readable row bound) leaves the gap **unknown**, never" in normalize
-    assert "keep `gap_status: unknown` in working state, write no gap anywhere" in normalize
+    assert "A null `stated` (Core bound no report row) leaves the gap **unknown**, never" in (
+        normalize
+    )
+    assert "keep `gap_status: unknown` in working state and write no gap anywhere" in normalize
     assert "A non-null `stated` with no undetermined entry is a known absence" in normalize
 
 
@@ -412,7 +408,10 @@ def test_triage_binds_no_impact_row_to_a_fork_advisory_lag_finding() -> None:
     text = _flat(TRIAGE)
     # traust-contracts#215: the structured marker decides; the citation shape is the fallback
     # for a report that predates it (d4e6ddd5: the citation alone is never enough)
-    assert "So is every row for a fork: a finding whose working-state `fork` (1b) is true" in text
+    assert (
+        "So is every row for a fork: a finding whose working-state `fork` (1b, after 1c's fork "
+        "check) is true" in text
+    )
     assert "for a report that predates the marker, one whose `source_findings` names the" in text
     assert (
         "whose `dependency` carries no `classification`, `evidence_level`, `impact_artifact` "
@@ -658,7 +657,7 @@ def test_verifiers_hear_an_advisory_backed_finding_with_no_id() -> None:
     # 5a5d3efe: the marker alone still routes an unreachable vulnerable function to
     # NOT_AFFECTED, never FALSE_POSITIVE
     text = _flat(TRIAGE)
-    assert '"yes, id unknown" when only the advisory_backed marker says so' in text
+    assert '"yes, id unknown" for any advisory-backed finding (the Definition in' in text
     assert 'or its advisory-backed line above says "yes" even with the id unknown' in text
 
 
@@ -680,11 +679,12 @@ def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
 def test_triage_reads_the_fork_marker_from_reports_and_prepared_items() -> None:
     normalize = _section(TRIAGE, "### 1b. Normalize fields")
     assert any(
-        line.startswith("| `dependency.fork` | `dependency.fork`, or a staged door item's")
+        line.startswith("| `dependency.fork` | `dependency.fork` only;")
         for line in normalize.splitlines()
     )
     assert (
-        "`dependency.fork` = true when the item's `finding.fork` is true or any entry's "
+        "`dependency.fork` = true when the item's own `fork` is true (traust-core#592's "
+        "`TriageItem.fork`; Core never serializes a `finding.fork`) or any entry's "
         "`dependency.fork` is true" in _flat(normalize)
     )
 
@@ -697,9 +697,12 @@ def test_the_report_structure_names_the_fork_marker() -> None:
 
 
 @pytest.mark.xfail(
-    not CORE_CARRIES_FORK,
+    not (CORE_CARRIES_FORK and CORE_ITEM_CARRIES_FORK and CORE_CARRIES_GAP),
     strict=True,
-    reason="waits for the traust-core re-pin to traust-contracts#215 and Core's fork identity",
+    reason=(
+        "waits for the traust-core re-pin to traust-contracts#213 and #215 (the report carries "
+        "advisory_backed and the fork), #582 and Core's fork identity (#592)"
+    ),
 )
 def test_a_recorded_fork_prepares_with_its_marker(tmp_path: Path) -> None:
     # 2e631837 / qodo-code-review "Tests miss dropped fork markers": the marker must survive
@@ -746,7 +749,8 @@ def test_a_recorded_fork_prepares_with_its_marker(tmp_path: Path) -> None:
         for item in json.loads(prepared)["items"]
         if item["finding"]["title"] == body["findings"][0]["title"]
     ]
-    assert fork["finding"].get("fork") is True or any(
+    # traust-core#592 carries it on the item (`TriageItem.fork`; `Finding.fork` isn't serialized)
+    assert fork.get("fork") is True or any(
         (row.get("dependency") or {}).get("fork") is True for row in fork.get("stated") or []
     ), fork
 
@@ -755,23 +759,14 @@ def test_triage_computes_one_fork_identity_for_every_phase() -> None:
     # d2a6600d / qodo-code-review 8: the legacy fallback is applied at 1b, so 2a, 2b and 2f
     # key on the same value; 2b sees and enforces it (ff4b26d8)
     text = _flat(TRIAGE)
-    assert "Record the result as `fork` in working state here, in 1b, so 2a, 2b and 2f all key" in (
-        text
+    assert (
+        "Record the result as `fork` in working state here, in 1b (1c's fork check may clear "
+        "it), so 2a, 2b and 2f all key" in text
     )
     assert "Compare the working-state `fork` from 1b, so a pre-marker fork report counts" in text
     assert "| advisory: <id or none> | fork: <true|false> |" in text
     assert "a member whose working-state `fork` differs from the canonical's is split out" in text
-    assert "a finding whose working-state `fork` (1b) is true" in text
-
-
-def test_a_staged_door_items_fork_is_read() -> None:
-    # a0071bc3: the worker's normalized door item carries Core's finding.fork as `fork`
-    row = next(
-        line
-        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
-        if line.startswith("| `dependency.fork` |")
-    )
-    assert "or a staged door item's top-level `fork` (Core's `finding.fork`)" in row
+    assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in text
 
 
 def test_disagreeing_stated_rows_bind_no_impact_row() -> None:
@@ -788,9 +783,8 @@ def test_the_compact_verifier_prompt_says_whether_a_finding_is_advisory_backed()
     # e7ea188a: the compact form must carry what NOT_AFFECTED depends on
     compact = TRIAGE[TRIAGE.index("use this compact form instead") :]
     compact = compact[: compact.index("Vote {k}/{N}.")]
-    assert (
-        'ADVISORY-BACKED: {advisory id; "yes, id unknown" when only the advisory_backed marker'
-        in compact
+    assert 'ADVISORY-BACKED: {advisory id; "yes, id unknown" for any advisory-backed finding' in (
+        compact
     )
 
 
@@ -804,19 +798,163 @@ def test_any_disagreement_among_stated_rows_is_a_conflict() -> None:
     assert "or one disagrees with a value the purl or rule established, whichever fields" in text
 
 
-def test_a_staged_items_stated_fork_is_read() -> None:
-    # a5165319
-    row = next(
-        line
-        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
-        if line.startswith("| `dependency.fork` |")
-    )
-    assert "or any of its `stated` entries' `dependency.fork`" in row
-
-
 def test_an_identity_conflict_survives_a_merge() -> None:
     # ab3c850c
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert "`identity_conflict` (1b) survives a merge the same way: the canonical carries it" in (
         dedupe
     )
+
+
+# --- Owner decisions of 2026-12-08 ------------------------------------------------------------
+
+
+def test_an_unknown_gap_blocks_refutation_on_prepared_input() -> None:
+    # decision 1: a null `stated` means Core bound no report row, so the gap is unknown;
+    # unknown blocks a refutation on a version_not_in_range / not_imported row (fail closed, D7)
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "**An unknown gap blocks refutation exactly as `undetermined` does** (fail closed)" in (
+        normalize
+    )
+    assert "on inputs A/B/D it is the only gap an impact row may refute" in normalize
+    # an older checkpoint's prepared finding has no gap_status: it is unknown, never settled
+    assert (
+        "A prepared finding without `gap_status` (a checkpoint from before this rule) counts"
+        in (normalize)
+    )
+    advisory = _section(TRIAGE, "## Advisory-backed findings")
+    row = next(
+        line for line in advisory.splitlines() if '`refute_reasons: ["bound_evidence"]`' in line
+    )
+    assert "whose gap isn't unknown (1b: on inputs A/B/D only `gap_status: none`)" in row
+    rule = _flat(advisory)
+    assert "**Nor is a finding whose gap is unknown.**" in rule
+    assert "it sets no field, the cited votes or a person decide" in rule
+    # 2f withholds the row too, and the package-only fallback names the unknown gap
+    text = _flat(TRIAGE)
+    assert "or whose gap is unknown (1b: on inputs A/B/D anything but `gap_status: none`)" in text
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "or `not_imported` row of an undetermined filing or of an unknown gap" in package_only
+    assert "with an unknown gap's row it names the unknown gap the same way" in package_only
+    # the earlier rule let an unknown gap's row decide the finding
+    assert "name it in the rationale when a bound impact row then decides the finding" not in text
+
+
+def test_an_unknown_gap_survives_a_merge() -> None:
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "the canonical carries `gap_status: unknown` when any member's gap is unknown" in dedupe
+
+
+def test_report_input_never_reads_a_converted_items_stated() -> None:
+    # qodo-for-traust-sci d9be1c13 (and c84dc917 / a712b4f8): prepared items go through
+    # --prepared-input; a report-shaped record carrying `stated` binds no impact row
+    normalize = _section(TRIAGE, "### 1b. Normalize fields")
+    rows = {
+        line.split("|")[1].strip(): line
+        for line in normalize.splitlines()
+        if line.startswith("| `dependency.gap` |") or line.startswith("| `dependency.fork` |")
+    }
+    assert "`stated`" not in rows["`dependency.gap`"]
+    assert "`stated`" not in rows["`dependency.fork`"]
+    assert "staged door item" not in rows["`dependency.fork`"]
+    flat = _flat(normalize)
+    assert "Input (C) never reads `stated`." in flat
+    assert "set `identity_conflict: true` and `gap_status: unknown` on it" in flat
+
+
+def test_compact_and_full_prompts_say_yes_for_every_advisory_backed_finding() -> None:
+    # qodo-code-review c0c9c480: a native advisory link with no published id is "yes, id
+    # unknown" in both prompt forms; "no" is only for a finding that isn't advisory-backed
+    compact = TRIAGE[TRIAGE.index("use this compact form instead") :]
+    compact = compact[: compact.index("Vote {k}/{N}.")]
+    for form in (TRIAGE, compact):
+        line = next(
+            line for line in form.splitlines() if "advisory-backed:" in line.lower() and "{" in line
+        )
+        assert "a native advisory link" in line, line
+        assert '"no" only for a finding that isn\'t advisory-backed' in line, line
+        assert "when only the advisory_backed marker says so" not in line, line
+
+
+def test_triage_checks_a_reports_fork_claim_against_the_checkout() -> None:
+    # qodo-for-traust-sci d4e6ddd5: a report's own fork claim withholds an impact row only once
+    # stage 1 of the fork detector, run by triage on --repo, corroborates it
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "**Fork check (input C only).**" in locate
+    assert "-m traust.cli adapters fork-lag <repo> --offline --out" in locate
+    assert "never open a path the report names to establish a fork" in locate
+    assert "`package` equals the finding's `dependency.module`" in locate
+    assert "set working-state `fork: false` and `fork_uncorroborated: true`" in locate
+    assert "When the detector fails or can't run, the claim stands (fail closed" in locate
+    assert "Prepared inputs (A/B/D) carry Core's recorded fork identity" in locate
+    assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag:*)" in TRIAGE
+    assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in _flat(
+        TRIAGE
+    )
+
+
+def test_the_offline_fork_detector_names_what_the_fork_check_compares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the fork check keys on upstreams[].package and .ecosystem from an offline run; a checkout
+    # whose module path names another org than its remote is a fork, a plain one isn't
+    import json
+    import subprocess
+
+    import yaml
+
+    from traust.cli import code_facts
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
+
+    def checkout(name: str, module: str, remote: str) -> Path:
+        root = tmp_path / name
+        root.mkdir()
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-C", str(root), "remote", "add", "origin", remote], check=True)
+        (root / "go.mod").write_text(f"module {module}\n\ngo 1.22\n")
+        (root / "version.go").write_text('package widget\n\nconst Version = "v1.2.0"\n')
+        return root
+
+    def upstreams(root: Path) -> list[dict[str, Any]]:
+        out = tmp_path / f"{root.name}-fork-lag.json"
+        assert code_facts.fork_lag([str(root), "--offline", "--out", str(out)]) == 0
+        doc = json.loads(out.read_text())
+        assert doc["network"] == "skipped"
+        return doc["upstreams"]
+
+    monkeypatch.setenv("TRAUST_CONFIG_HOME", str(config))
+    fork = checkout(
+        "widget", "example.org/upstreamorg/widget", "https://example.org/forkorg/widget.git"
+    )
+    plain = checkout(
+        "gadget", "example.org/forkorg/gadget", "https://example.org/forkorg/gadget.git"
+    )
+    found = upstreams(fork)
+    assert [(u["package"], u["ecosystem"]) for u in found] == [
+        ("example.org/upstreamorg/widget", "go")
+    ], found
+    assert upstreams(plain) == []
+
+
+def test_triage_reads_the_prepared_items_own_fork() -> None:
+    # decision 2 (2026-12-08): the fork marker arrives on the prepared item (traust-core#592)
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "`dependency.fork` = true when the item's own `fork` is true" in normalize
+    assert "when the item's `finding.fork` is true" not in normalize
+    shape = _flat(_section(TRIAGE, "### 1a. Detect input shape"))
+    assert "`stated` (each bound report row's `advisory_backed` and `dependency`" in shape
+    assert "and `fork` (traust-core#592); 1b reads both" in shape
+
+
+@pytest.mark.xfail(
+    not CORE_ITEM_CARRIES_FORK,
+    strict=True,
+    reason="waits for the traust-core re-pin to #592, whose prepared triage items carry `fork`",
+)
+def test_cores_prepared_triage_item_carries_the_fork_the_skill_reads() -> None:
+    fork = TriageItem.model_fields["fork"]
+    assert fork.annotation is bool
+    assert fork.default is False
