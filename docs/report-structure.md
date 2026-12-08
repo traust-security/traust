@@ -306,11 +306,13 @@ are traust-contracts' own: the `finding.dependency` block, the
        pre-scan that failed, such as `coverage_unknown` for a checkout
        without a lockfile). Its matches are unknown, never none; the other
        scanners' matches are still filed. The run exits 3 while one is
-       listed. It is that pre-scan's gap: record the failure once. Keep the
-       entry the failed pre-scan step added until a usable adjudication
-       output lists this entry for the same scanner, then use this one in
-       its place; an adjudication that exits 2 or lists no such entry
-       replaces nothing.
+       listed. It is the same failure as the pre-scan's own gap, so the
+       report records it once: the pre-scan step's entry, with its scope
+       (an image's language packages, say), stands, and this entry is added
+       only when the report has none for that scanner's input. Whether the
+       failure is still a gap is the pre-scan step's to say (a rerun that
+       succeeds records its own coverage); adjudication output, or its
+       absence, never adds a second entry or removes the first.
    - **A row counts only when its commit is the source the audited artifact
      ships:** the audited repository's commit, or an image's `vcs-ref`.
      Adjudicate against that commit only. A row for another commit, such as
