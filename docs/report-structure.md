@@ -310,10 +310,14 @@ are traust-contracts' own: the `finding.dependency` block, the
        report records it once: the pre-scan step's entry, with its scope
        (an image's language packages, say), stands, and this entry is added
        only when the report has none for that scanner's input. Only the
-       pre-scan step clears it: when a rerun of that pre-scan succeeds for
+       pre-scan step changes it. When a rerun of that pre-scan succeeds for
        the same input, remove the earlier gap for that input (and only it;
-       other inputs' gaps and any scope the rerun still didn't cover
-       stay), then adjudicate the rerun's output. Adjudication output, or
+       other inputs' gaps stay), then adjudicate the rerun's output. When
+       a rerun recovers only part of the coverage (exit 3, `degraded`),
+       replace the earlier gap for that input with the rerun's narrower
+       one (the lookups or manifests it still didn't answer), so a
+       recovered scan is never still recorded as scanning nothing; then
+       adjudicate the rerun's output. Adjudication output, or
        its absence, never adds a second entry or removes one: a grype-only
        adjudication leaves the OSV gap in place.
    - **A row counts only when its commit is the source the audited artifact
