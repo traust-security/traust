@@ -778,7 +778,7 @@ def test_disagreeing_stated_rows_bind_no_impact_row() -> None:
     # fa822006 / qodo-code-review 9: an ecosystem (or version) the rows disagree on never
     # widens what a row can bind
     text = _flat(TRIAGE)
-    assert "set `identity_conflict: true` in working state, which makes every impact row" in text
+    assert "it makes every impact row an annotation only in 2f" in text
     assert "or the finding carries `identity_conflict: true` (1b), the row is an annotation" in (
         text
     )
@@ -791,4 +791,32 @@ def test_the_compact_verifier_prompt_says_whether_a_finding_is_advisory_backed()
     assert (
         'ADVISORY-BACKED: {advisory id; "yes, id unknown" when only the advisory_backed marker'
         in compact
+    )
+
+
+def test_any_disagreement_among_stated_rows_is_a_conflict() -> None:
+    # 586c5ce7: a purl naming one of two installed versions doesn't hide the conflict
+    text = _flat(TRIAGE)
+    assert (
+        "Set `identity_conflict: true` in working state whenever the entries disagree on any of"
+        in text
+    )
+    assert "or one disagrees with a value the purl or rule established, whichever fields" in text
+
+
+def test_a_staged_items_stated_fork_is_read() -> None:
+    # a5165319
+    row = next(
+        line
+        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
+        if line.startswith("| `dependency.fork` |")
+    )
+    assert "or any of its `stated` entries' `dependency.fork`" in row
+
+
+def test_an_identity_conflict_survives_a_merge() -> None:
+    # ab3c850c
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "`identity_conflict` (1b) survives a merge the same way: the canonical carries it" in (
+        dedupe
     )

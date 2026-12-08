@@ -453,11 +453,12 @@ entry's `advisory_backed` is true; `dependency.fork` = true when the item's
 leave `dependency.advisory`, `.module`, `.installed_version` or
 `.ecosystem` unset, take each from the entries' `dependency` blocks only
 when every entry that has the field agrees on it; entries that disagree
-(two installed versions, say) leave it unset and set
-`identity_conflict: true` in working state, which makes every impact row
-an annotation only in 2f: an unset field never widens what a row can bind,
-so one ecosystem's or one version's row never decides a finding that
-spans several. Never override a field the purl or rule established. A null `stated` (no readable row bound)
+(two installed versions, say) leave it unset. Never override a field the
+purl or rule established. Set `identity_conflict: true` in working state
+whenever the entries disagree on any of the four fields, or one disagrees
+with a value the purl or rule established, whichever fields were unset:
+it makes every impact row an annotation only in 2f, so one ecosystem's or
+one version's row never decides a finding that spans several. A null `stated` (no readable row bound)
 leaves the gap **unknown**, never "no gap": keep `gap_status: unknown` in
 working state, write no gap anywhere, and name it in the rationale when a
 bound impact row then decides the finding. A non-null `stated` with no
@@ -498,7 +499,7 @@ canonical):
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred). A finding carrying a `stated` list (a door item staged in the scan-report shape) is also `undetermined` when any `stated` entry's `dependency.gap` is; `stated` only ever adds the gap, never clears the finding's own |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
-| `dependency.fork` | `dependency.fork`, or a staged door item's top-level `fork` (Core's `finding.fork`); copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b, so 2a, 2b and 2f all key on the same value |
+| `dependency.fork` | `dependency.fork`, or a staged door item's top-level `fork` (Core's `finding.fork`) or any of its `stated` entries' `dependency.fork`; copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b, so 2a, 2b and 2f all key on the same value |
 | `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |
 | `description`   | `details`, `report`, `body`, `evidence`                  |
@@ -772,7 +773,10 @@ equal to its own; the
 canonical then carries that `gap`, whichever record it is, plus
 `gap_from: <member id>` in working state (never written to the artifact).
 Every later rationale for the canonical (Phase 3c's, the package-only
-fallback's) names that member beside the gap. A finding whose identity
+fallback's) names that member beside the gap. `identity_conflict` (1b)
+survives a merge the same way: the canonical carries it when any member
+does, so a merge never narrows the identity an impact row is checked
+against. A finding whose identity
 can't be compared stays out of that cluster, so a merge never drops the
 gap that keeps Phase 3c from refuting the match.
 
