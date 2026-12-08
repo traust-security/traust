@@ -453,8 +453,11 @@ entry's `advisory_backed` is true; `dependency.fork` = true when the item's
 leave `dependency.advisory`, `.module`, `.installed_version` or
 `.ecosystem` unset, take each from the entries' `dependency` blocks only
 when every entry that has the field agrees on it; entries that disagree
-(two installed versions, say) leave it unset, so 2f binds nothing it
-can't establish. Never override a field the purl or rule established. A null `stated` (no readable row bound)
+(two installed versions, say) leave it unset and set
+`identity_conflict: true` in working state, which makes every impact row
+an annotation only in 2f: an unset field never widens what a row can bind,
+so one ecosystem's or one version's row never decides a finding that
+spans several. Never override a field the purl or rule established. A null `stated` (no readable row bound)
 leaves the gap **unknown**, never "no gap": keep `gap_status: unknown` in
 working state, write no gap anywhere, and name it in the rationale when a
 bound impact row then decides the finding. A non-null `stated` with no
@@ -495,7 +498,7 @@ canonical):
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred). A finding carrying a `stated` list (a door item staged in the scan-report shape) is also `undetermined` when any `stated` entry's `dependency.gap` is; `stated` only ever adds the gap, never clears the finding's own |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
-| `dependency.fork` | `dependency.fork` only (copied, never inferred; absent is false, an imported package) |
+| `dependency.fork` | `dependency.fork`, or a staged door item's top-level `fork` (Core's `finding.fork`); copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b, so 2a, 2b and 2f all key on the same value |
 | `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |
 | `description`   | `details`, `report`, `body`, `evidence`                  |
@@ -749,7 +752,8 @@ Cluster findings where all of:
 - the same `advisory` id, when either finding names one, AND
 - the same `dependency.fork` (absent counts as false): a fork and an
   imported copy of one package are two findings with different fixes
-  (traust-contracts#215), never duplicates.
+  (traust-contracts#215), never duplicates. Compare the working-state
+  `fork` from 1b, so a pre-marker fork report counts as a fork here too.
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
@@ -809,17 +813,20 @@ One line per group that has duplicates. Omit singletons. Pick the most
 specific / best-described finding as canonical. No prose.
 
 CANDIDATES:
-{one line per surviving finding: "f003 | src/auth.py:112 | sql_injection | advisory: <id or none> | User lookup concatenates name into query"}
+{one line per surviving finding: "f003 | src/auth.py:112 | sql_injection | advisory: <id or none> | fork: <true|false> | User lookup concatenates name into query"}
 
 Never group two findings that name different advisories, or a fork
-(`dependency.fork: true`) with an imported-package finding.
+(fork: true) with an imported-package finding (fork: false).
 ```
 
 Parse `GROUP:` lines. For each, mark the listed dup ids with
 `verdict: duplicate`, `duplicate_of: <canonical>`, append them to the
 canonical's `absorbed`, and drop them from the working set. Apply 2a's
 undetermined-gap rule first: split a member out of a group it can't join,
-and move a member's gap onto the canonical.
+and move a member's gap onto the canonical. Enforce the fork boundary
+yourself, whatever the subagent returned: a member whose working-state
+`fork` differs from the canonical's is split out of the group and stays a
+candidate.
 
 Carry forward `candidates[]` = the surviving canonicals.
 
@@ -979,11 +986,12 @@ If the artifact exists:
    the row's `advisory_id` (the same Core record), or by
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
-   any field is missing, the row is an annotation only. So is every row
-   for a fork: a finding whose `dependency.fork` is true
-   (traust-contracts#215, set by secure-code-audit's fork advisory-lag
-   findings; for a report that predates the marker, one whose
-   `source_findings` names the `fork-advisory-lag` artifact and whose
+   any field is missing, or the finding carries `identity_conflict: true`
+   (1b), the row is an annotation only. So is every row
+   for a fork: a finding whose working-state `fork` (1b) is true
+   (traust-contracts#215's `dependency.fork`, set by secure-code-audit's
+   fork advisory-lag findings; for a report that predates the marker, one
+   whose `source_findings` names the `fork-advisory-lag` artifact and whose
    `dependency` carries no `classification`, `evidence_level`,
    `impact_artifact` or `gap`). A fork is never `not_imported`: the code is
    in the repository whatever the dependency graph says. Its `dependency` names the
@@ -1441,6 +1449,7 @@ End with EXACTLY:
   RATIONALE: <2-5 sentences, file:line cited>
 
 FINDING: {id} {file}:{line} {category} (claimed {severity})
+ADVISORY-BACKED: {advisory id; "yes, id unknown" when only the advisory_backed marker says so; or "no"}
 {title}
 {description}
 Vote {k}/{N}. Independent; do not seek other votes.

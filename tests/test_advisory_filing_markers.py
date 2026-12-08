@@ -412,7 +412,7 @@ def test_triage_binds_no_impact_row_to_a_fork_advisory_lag_finding() -> None:
     text = _flat(TRIAGE)
     # traust-contracts#215: the structured marker decides; the citation shape is the fallback
     # for a report that predates it (d4e6ddd5: the citation alone is never enough)
-    assert "So is every row for a fork: a finding whose `dependency.fork` is true" in text
+    assert "So is every row for a fork: a finding whose working-state `fork` (1b) is true" in text
     assert "for a report that predates the marker, one whose `source_findings` names the" in text
     assert (
         "whose `dependency` carries no `classification`, `evidence_level`, `impact_artifact` "
@@ -672,7 +672,7 @@ def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
         dedupe
     )
     assert "same advisory, ecosystem, module, installed version and fork marker" in dedupe
-    assert "or a fork (`dependency.fork: true`) with an imported-package finding" in dedupe
+    assert "or a fork (fork: true) with an imported-package finding (fork: false)" in dedupe
     package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
     assert "and the same `dependency.fork` (absent counts as false)" in package_only
 
@@ -680,7 +680,7 @@ def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
 def test_triage_reads_the_fork_marker_from_reports_and_prepared_items() -> None:
     normalize = _section(TRIAGE, "### 1b. Normalize fields")
     assert any(
-        line.startswith("| `dependency.fork` | `dependency.fork` only")
+        line.startswith("| `dependency.fork` | `dependency.fork`, or a staged door item's")
         for line in normalize.splitlines()
     )
     assert (
@@ -701,8 +701,94 @@ def test_the_report_structure_names_the_fork_marker() -> None:
     strict=True,
     reason="waits for the traust-core re-pin to traust-contracts#215 and Core's fork identity",
 )
-def test_cores_prepared_triage_item_carries_the_fork_marker_the_skill_reads() -> None:
-    # the skill reads `finding.fork` or a stated row's `dependency.fork`: Core must carry one
-    from traust_core.v1.models.findings import Finding, FindingDependency
+def test_a_recorded_fork_prepares_with_its_marker(tmp_path: Path) -> None:
+    # 2e631837 / qodo-code-review "Tests miss dropped fork markers": the marker must survive
+    # recording and `triage prepare`, in either place the skill reads it
+    import json
 
-    assert "fork" in Finding.model_fields or "fork" in FindingDependency.model_fields
+    import yaml
+
+    from tests.test_assessment_record import run as record
+    from tests.test_triage_doors import run as door
+    from tests.test_validate_report import _canonical_report
+    from traust.cli import triage
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
+    body = _canonical_report()
+    [first, _] = fork_lag_dependencies(_fork_fact())
+    body["findings"][0].update(
+        {
+            "advisory_backed": True,
+            "dependency": first["dependency"],
+            "source_findings": ["fork-advisory-lag:/tmp/example-fork-advisory-lag.json"],
+        }
+    )
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(body))
+    rc, out = record(
+        config,
+        str(path),
+        "--kind",
+        "secure_code",
+        "--repo-url",
+        "https://github.com/example/widget-operator",
+        "--sha",
+        "a" * 40,
+    )
+    assert rc == 0, out
+    rc, prepared = door(triage.prepare, config, out["id"])
+    assert rc == 0, prepared
+    [fork] = [
+        item
+        for item in json.loads(prepared)["items"]
+        if item["finding"]["title"] == body["findings"][0]["title"]
+    ]
+    assert fork["finding"].get("fork") is True or any(
+        (row.get("dependency") or {}).get("fork") is True for row in fork.get("stated") or []
+    ), fork
+
+
+def test_triage_computes_one_fork_identity_for_every_phase() -> None:
+    # d2a6600d / qodo-code-review 8: the legacy fallback is applied at 1b, so 2a, 2b and 2f
+    # key on the same value; 2b sees and enforces it (ff4b26d8)
+    text = _flat(TRIAGE)
+    assert "Record the result as `fork` in working state here, in 1b, so 2a, 2b and 2f all key" in (
+        text
+    )
+    assert "Compare the working-state `fork` from 1b, so a pre-marker fork report counts" in text
+    assert "| advisory: <id or none> | fork: <true|false> |" in text
+    assert "a member whose working-state `fork` differs from the canonical's is split out" in text
+    assert "a finding whose working-state `fork` (1b) is true" in text
+
+
+def test_a_staged_door_items_fork_is_read() -> None:
+    # a0071bc3: the worker's normalized door item carries Core's finding.fork as `fork`
+    row = next(
+        line
+        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
+        if line.startswith("| `dependency.fork` |")
+    )
+    assert "or a staged door item's top-level `fork` (Core's `finding.fork`)" in row
+
+
+def test_disagreeing_stated_rows_bind_no_impact_row() -> None:
+    # fa822006 / qodo-code-review 9: an ecosystem (or version) the rows disagree on never
+    # widens what a row can bind
+    text = _flat(TRIAGE)
+    assert "set `identity_conflict: true` in working state, which makes every impact row" in text
+    assert "or the finding carries `identity_conflict: true` (1b), the row is an annotation" in (
+        text
+    )
+
+
+def test_the_compact_verifier_prompt_says_whether_a_finding_is_advisory_backed() -> None:
+    # e7ea188a: the compact form must carry what NOT_AFFECTED depends on
+    compact = TRIAGE[TRIAGE.index("use this compact form instead") :]
+    compact = compact[: compact.index("Vote {k}/{N}.")]
+    assert (
+        'ADVISORY-BACKED: {advisory id; "yes, id unknown" when only the advisory_backed marker'
+        in compact
+    )
