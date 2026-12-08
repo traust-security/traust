@@ -1082,7 +1082,10 @@ def test_the_fork_check_door_runs_the_offline_detector_on_stdout(
 
     _config_home(tmp_path, monkeypatch)
     fork = _go_checkout(
-        tmp_path, "widget", "example.org/upstreamorg/widget", "https://example.org/forkorg/widget.git"
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
     )
     plain = _go_checkout(
         tmp_path, "gadget", "example.org/forkorg/gadget", "https://example.org/forkorg/gadget.git"

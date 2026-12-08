@@ -616,7 +616,7 @@ FORK_LAG = passthrough_op(
     "code_facts", "A checkout's fork signals and in-range upstream advisories.", "fork_lag"
 )
 FORK_CHECK = passthrough_op(
-    "code_facts", "Triage's offline fork check: a checkout's fork signals, stdout only.", "fork_check"
+    "code_facts", "Triage's offline fork check: fork signals, stdout only.", "fork_check"
 )
 PRIV_PROFILE = passthrough_op(
     "code_facts", "A checkout's operator privilege profile (tiers 1-2).", "priv_profile"
