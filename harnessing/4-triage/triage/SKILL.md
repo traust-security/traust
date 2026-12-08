@@ -49,8 +49,10 @@ allowed-tools:
   - Bash(python3 *traust* -m traust.cli triage record:*)
   - Bash(python3 *traust* -m traust.cli triage render:*)
   - Bash(python3 *traust* -m traust.cli impact export:*)
-  # stage 1 of the fork detector on --repo, offline, JSON on stdout (1c's fork check)
-  - Bash(python3 *traust* -m traust.cli adapters fork-lag --offline:*)
+  # 1c's fork check: stage 1 of the fork detector on --repo, offline, JSON on stdout.
+  # fork-check takes the checkout and nothing else (no --out, no --config-home), so
+  # a trailing argument the grant's wildcard admits is refused, never a write.
+  - Bash(python3 *traust* -m traust.cli adapters fork-check:*)
   # the CVSS calculator door; only a vector matching the safe pattern (4b) is passed
   - Bash(python3 *traust* -m traust.cli reporting rate-cvss:*)
   # builds a challenged vector from cited metric changes (4b); it never states a score
@@ -119,8 +121,8 @@ harness scripts: `check_citations.py` (pre-vote gate, 2c),
 `query_index.py` (symbol index, 2d + verifiers),
 `traust triage check` (post-vote evidence lint on traust-core, 6b2),
 `traust reporting validate --schema triage --canonical-write`
-  (final serialized new-output contract gate, 6c), `traust adapters fork-lag
-  --offline` (1c's fork check: local fork signals only), and traust-core's triage
+  (final serialized new-output contract gate, 6c), `traust adapters
+  fork-check` (1c's fork check: local fork signals only, stdout only), and traust-core's triage
 doors: `traust triage intake` (scanner output in, 1a), `traust triage
 prepare` (the input with precedents, 1a and 2g), `traust triage render`
 (deterministic Markdown, 6d) and `traust triage record` (decisions, 6e). The deterministic tools
@@ -600,16 +602,27 @@ and it withholds every impact row (2f). When any input-C finding's
 working-state `fork` is true, check the claim against the analyzed checkout
 before Phase 2, with stage 1 of the fork detector only (local fork signals:
 no network, no advisory read), reading its JSON from stdout:
-`python3 <harness>/... -m traust.cli adapters fork-lag --offline <repo>`.
-Never pass `--out`: the check writes nothing, so no path in or near the
-checkout can redirect a write. Triage runs it on `--repo` itself; never
+`python3 <harness>/... -m traust.cli adapters fork-check <repo>`.
+The door takes the checkout and nothing else and never writes a file, so no
+path in or near the checkout can redirect a write; never pass it another
+argument (it refuses one). Triage runs it on `--repo` itself; never
 open a path the report names to establish a fork. The comparison needs the
 finding's `dependency.module` and `dependency.ecosystem` (1b copies both
 from the report's block, never inferred); when either is missing, the
 identity is incomplete and the claim stands (its rows stay annotations,
-and the rationale names the missing field). A claim is corroborated when
-the output's `upstreams[]` holds an entry whose `package` equals that
-module and whose `ecosystem` equals that ecosystem. Only a detector run
+and the rationale names the missing field). The detector names ecosystems
+in the contracts' canonical form (`enums/v1/ecosystem.json`: `go`, `npm`,
+`pypi`, `maven`, `cargo`, `ruby`, `nuget`, `actions`, `docker`, `helm`,
+`rpm`, `deb`, `apk`), and a generic report may not. Compare the report's
+ecosystem in that form: lower-case it, and map the OSV spellings
+`crates.io` → `cargo`, `RubyGems` → `ruby` and `GitHub Actions` →
+`actions` (so `Go` → `go`, `PyPI` → `pypi`). A value that is still not
+a canonical name is unrecognized: the identity is incomplete and the claim
+stands, as for a missing field, and the rationale names the value. The
+canonical form is for this comparison only; working state keeps the
+report's own `dependency.ecosystem` for provenance. A claim is corroborated
+when the output's `upstreams[]` holds an entry whose `package` equals that
+module and whose `ecosystem` equals that canonical ecosystem. Only a detector run
 that succeeded, on a complete identity, with no matching entry clears the
 claim: set working-state `fork: false` and `fork_uncorroborated: true`;
 the checkout shows no such fork, so 2a, 2b and 2f treat the finding as the
@@ -2437,8 +2450,8 @@ unattributed run is a calibration gap.
 **Consumes:** `<repo>-security-audit.json` (or `*-vuln-findings.json` /
 generic scanner JSON) as the finding source; `<repo>-threat-model.md`
 for environment context; `*-impact-analysis.json` from
-`analysis-results/impact/` (Phase 2f); stage 1 of `traust adapters fork-lag`
-(`--offline`, run by triage itself on `--repo`) for 1c's fork check on a
+`analysis-results/impact/` (Phase 2f); `traust adapters fork-check`
+(stage 1 of the fork detector, offline, run by triage itself on `--repo`) for 1c's fork check on a
 report's fork claim; precedents from `traust triage prepare`
 (Phase 2g), or the same native `TriageInput` staged read-only by a trusted
 caller with `--prepared-input` (input D; no in-process intake/prepare/record).

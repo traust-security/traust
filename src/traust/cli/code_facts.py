@@ -13,6 +13,8 @@ sanitizers      sanitizer-shaped Python functions (discovery only; probing execu
                 and is `probe_sanitizers.py --run`)
 fork-lag        fork / vendored-upstream signals, then the advisories whose range holds each
                 tracked upstream version (unless --offline)
+fork-check      triage's fork check: fork-lag's stage 1 only (offline), JSON on stdout; it takes
+                the checkout and nothing else, so it can never write a file
 priv-profile    an operator's privilege profile (tiers 1-2): the operator-priv-profile document
 """
 
@@ -193,23 +195,42 @@ def fork_lag_dependencies(fork: ForkLagFact) -> list[dict[str, Any]]:
     return out
 
 
+def _fork_lag_doc(config_home: Path | None, checkout: Path, *, offline: bool) -> dict:
+    core = load(config_home)
+    # advisories come from the registry's osv source. NEED(core: feeds registered lazily)
+    core.register_feeds()
+    fork = core.services().code_facts.fork_lag(ToolRequest(workspace=checkout), offline=offline)
+    doc = fork.model_dump(mode="json")
+    doc["dependencies"] = fork_lag_dependencies(fork)
+    return doc
+
+
 def fork_lag(argv: list[str] | None = None) -> int:
     ap = _parser("fork-lag", "A checkout's fork signals and its upstreams' in-range advisories.")
     ap.add_argument("--offline", action="store_true", help="fork detection only, no advisory read")
     args = ap.parse_args(argv)
-
-    def call() -> dict:
-        core = load(args.config_home)
-        # advisories come from the registry's osv source. NEED(core: feeds registered lazily)
-        core.register_feeds()
-        fork = core.services().code_facts.fork_lag(
-            ToolRequest(workspace=args.checkout), offline=args.offline
+    return run(
+        lambda: _emit(
+            _fork_lag_doc(args.config_home, args.checkout, offline=args.offline), args.out
         )
-        doc = fork.model_dump(mode="json")
-        doc["dependencies"] = fork_lag_dependencies(fork)
-        return _emit(doc, args.out)
+    )
 
-    return run(call)
+
+def fork_check(argv: list[str] | None = None) -> int:
+    """Triage's fork check: stage 1 of the fork detector on one checkout, offline, JSON on stdout.
+
+    The door a skill grant names instead of ``fork-lag --offline``. It accepts the checkout and
+    nothing else: no ``--out`` (it never writes a file, so no path a report or checkout steers
+    can be truncated), no ``--config-home`` (the environment's config, never a planted one),
+    and no network flag to drop (always offline). Any other argument is refused (exit 2).
+    """
+    ap = argparse.ArgumentParser(
+        prog="traust adapters fork-check",
+        description="A checkout's fork signals (offline: no network, no advisory read), on stdout.",
+    )
+    ap.add_argument("checkout", type=Path, help="the checkout to read (read-only)")
+    args = ap.parse_args(argv)
+    return run(lambda: _fork_lag_doc(None, args.checkout, offline=True))
 
 
 def priv_profile(argv: list[str] | None = None) -> int:

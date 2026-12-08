@@ -881,16 +881,16 @@ def test_triage_checks_a_reports_fork_claim_against_the_checkout() -> None:
     # stage 1 of the fork detector, run by triage on --repo, corroborates it
     locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
     assert "**Fork check (input C only).**" in locate
-    assert "-m traust.cli adapters fork-lag --offline <repo>`" in locate
+    assert "-m traust.cli adapters fork-check <repo>`" in locate
     assert "never open a path the report names to establish a fork" in locate
-    assert "`package` equals that module and whose `ecosystem` equals that ecosystem" in locate
+    assert "`package` equals that module and whose `ecosystem` equals that canonical" in locate
     assert "set working-state `fork: false` and `fork_uncorroborated: true`" in locate
     assert "Only a detector run that succeeded, on a complete identity, with no matching" in (
         locate
     )
     assert "When the detector fails or can't run, the claim stands (fail closed" in locate
     assert "Prepared inputs (A/B/D) carry Core's recorded fork identity" in locate
-    assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag --offline:*)" in TRIAGE
+    assert "- Bash(python3 *traust* -m traust.cli adapters fork-check:*)" in TRIAGE
     assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in _flat(
         TRIAGE
     )
@@ -971,7 +971,7 @@ def test_the_fork_check_reads_stdout_and_writes_nothing() -> None:
     # near the checkout can redirect a write; the grant only admits the offline form
     locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
     assert "reading its JSON from stdout" in locate
-    assert "Never pass `--out`: the check writes nothing" in locate
+    assert "The door takes the checkout and nothing else and never writes a file" in locate
     assert "--out ./.triage-state" not in TRIAGE
     assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag:*)" not in TRIAGE
 
@@ -1017,3 +1017,130 @@ def test_an_unknown_gap_merges_only_under_the_same_identity() -> None:
     assert "the unknown gap never reaches a member of another package or version" in dedupe
     assert "A finding that isn't advisory-backed binds no impact row" in dedupe
     assert "for an undetermined gap and an advisory-backed unknown gap alike" in dedupe
+
+
+# --- Qodo round at 46af718f -------------------------------------------------------------------
+
+
+def _go_checkout(tmp_path: Path, name: str, module: str, remote: str) -> Path:
+    import subprocess
+
+    root = tmp_path / name
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", remote], check=True)
+    (root / "go.mod").write_text(f"module {module}\n\ngo 1.22\n")
+    (root / "version.go").write_text('package widget\n\nconst Version = "v1.2.0"\n')
+    return root
+
+
+def _config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    import yaml
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
+    monkeypatch.setenv("TRAUST_CONFIG_HOME", str(config))
+    return config
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--out", "{victim}"], ["--config-home", "{config}"], ["--offline"], ["--network"]],
+)
+def test_the_fork_check_door_takes_only_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    # qodo-for-traust-sci 31f88ae0 / qodo-code-review "Fork checks can overwrite files": the
+    # grant's trailing wildcard admits any argument, so the door it names refuses every one but
+    # the checkout; an output path is refused before anything is opened, and the file is intact
+    from traust.cli import code_facts
+    from traust.cli.__main__ import main
+
+    config = _config_home(tmp_path, monkeypatch)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    checkout = tmp_path / "repo"
+    checkout.mkdir()
+    argv = [a.format(victim=victim, config=config) for a in extra]
+    with pytest.raises(SystemExit) as refused:
+        code_facts.fork_check([str(checkout), *argv])
+    assert refused.value.code == 2
+    with pytest.raises(SystemExit) as through_cli:
+        main(["adapters", "fork-check", str(checkout), *argv])
+    assert through_cli.value.code == 2
+    assert victim.read_text() == "keep"
+
+
+def test_the_fork_check_door_runs_the_offline_detector_on_stdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the door is fork-lag's stage 1: the same upstreams[], network skipped, on stdout only
+    import json
+
+    from traust.cli import code_facts
+
+    _config_home(tmp_path, monkeypatch)
+    fork = _go_checkout(
+        tmp_path, "widget", "example.org/upstreamorg/widget", "https://example.org/forkorg/widget.git"
+    )
+    plain = _go_checkout(
+        tmp_path, "gadget", "example.org/forkorg/gadget", "https://example.org/forkorg/gadget.git"
+    )
+    before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*") if ".git" not in p.parts)
+
+    def check(root: Path) -> dict[str, Any]:
+        capsys.readouterr()
+        assert code_facts.fork_check([str(root)]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    found = check(fork)
+    assert found["network"] == "skipped"
+    assert [(u["package"], u["ecosystem"]) for u in found["upstreams"]] == [
+        ("example.org/upstreamorg/widget", "go")
+    ], found
+    assert check(plain)["upstreams"] == []
+    after = sorted(
+        p.relative_to(tmp_path)
+        for p in tmp_path.rglob("*")
+        if ".git" not in p.parts and "store" not in p.parts
+    )
+    assert after == [p for p in before if "store" not in p.parts]
+
+
+def test_the_cli_and_the_grant_name_the_fork_check_door() -> None:
+    from traust.cli.groups import GROUPS
+
+    assert "fork-check" in GROUPS["adapters"]
+    grants = [line.strip() for line in TRIAGE.splitlines() if "adapters fork-" in line]
+    assert "- Bash(python3 *traust* -m traust.cli adapters fork-check:*)" in grants
+    assert not [g for g in grants if g.startswith("- Bash(") and "fork-lag" in g], grants
+    assert "adapters fork-lag --offline <repo>" not in TRIAGE
+
+
+def test_the_fork_check_compares_the_reports_ecosystem_in_canonical_form() -> None:
+    # qodo-code-review "Triage misclassifies real forks": a generic report's `Go` is the
+    # detector's `go`; an unrecognized spelling is an incomplete identity, never a mismatch
+    import json
+    from importlib.resources import files
+
+    from traust_core.v1.providers import osv
+
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    enum = json.loads(
+        files("traust_contracts").joinpath("enums/v1/ecosystem.json").read_text(encoding="utf-8")
+    )["values"]
+    listed = re.search(r"`enums/v1/ecosystem\.json`: ([^)]*)\)", locate)
+    assert listed, locate
+    assert re.findall(r"`([a-z]+)`", listed.group(1)) == enum
+    assert "Compare the report's ecosystem in that form: lower-case it" in locate
+    mapped = dict(re.findall(r"`([^`]+)` → `([a-z]+)`", locate))
+    assert {"crates.io", "RubyGems", "GitHub Actions", "Go", "PyPI"} <= set(mapped)
+    for spelling, canonical in mapped.items():
+        # the OSV spellings map the way Core's own OSV provider maps them
+        assert osv._ECOSYSTEMS[spelling].value == canonical, spelling
+        assert canonical in enum
+    assert "A value that is still not a canonical name is unrecognized: the identity is" in locate
+    assert "incomplete and the claim stands, as for a missing field" in locate
+    assert "working state keeps the report's own `dependency.ecosystem` for provenance" in locate
+    assert "whose `ecosystem` equals that canonical ecosystem" in locate
