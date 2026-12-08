@@ -117,10 +117,10 @@ print({n: v(n) for n in ('traust', 'traust-ledger', 'traust-contracts', 'traust-
     && TRAUST_CONFIG_HOME=/tmp/smoke-home python3 -c "from traust.context import load; \
 from traust.paths import OPENGREP_RULES_DIR as r; load(); \
 assert any(r.rglob('*.yaml')), f'no opengrep rules under {r}'" \
-    && python3 -c "import os, pathlib; \
-d = pathlib.Path(os.environ['HOME']) / '.traust' / 'logs'; d.mkdir(parents=True, exist_ok=True); \
+    && python3 -c "import os, pathlib, shutil; \
+h = pathlib.Path(os.environ['HOME']); d = h / '.traust' / 'logs'; d.mkdir(parents=True, exist_ok=True); \
 (d / 'smoke.log').write_text('ok'); assert (d / 'smoke.log').read_text() == 'ok'; \
-print('HOME writable:', d)" \
+shutil.rmtree(h / '.traust'); print('HOME writable (and clean):', d)" \
     && echo "runtime image verified: traust stack importable, CLIs run, the pack loads, HOME is writable"
 
 WORKDIR /workspace
