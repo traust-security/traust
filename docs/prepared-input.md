@@ -150,11 +150,15 @@ packages afterwards (SCI's worker is one) owes the skill five things:
    the checks, and a check can replace that file with a symlink. Git can't
    show that, so the caller confines the file tools' reads to the checkout,
    the inputs and output directory it staged and the skill's own files.
-   The confinement holds at the open itself. It counts as confined when the
-   session's reads go through a mount namespace that exposes only the
-   allowed roots, through `openat2` with `RESOLVE_BENEATH` under an allowed
-   root, or through an equivalent that resolves every path component,
-   symlinks included, inside those roots at open time. A pre-tool hook that
+   The confinement holds at the open itself, and it never crosses a mount
+   point inside an allowed root: a bind mount there can expose a directory
+   from anywhere else. It counts as confined when the session's reads go
+   through a mount namespace that exposes only the allowed roots, with no
+   foreign mount beneath them, through `openat2` with
+   `RESOLVE_BENEATH|RESOLVE_NO_XDEV` under an allowed root, or through an
+   equivalent that resolves every path component, symlinks included, inside
+   those roots and on their own mount at open time. `RESOLVE_BENEATH` alone
+   doesn't count. A pre-tool hook that
    resolves the path, checks it against a denylist and then lets the tool
    open it separately doesn't count, because a process a check left running
    can swap a component in between. A read whose target is anywhere else is

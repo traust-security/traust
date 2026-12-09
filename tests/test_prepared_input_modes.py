@@ -694,9 +694,10 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
 def test_the_callers_file_tools_never_read_through_a_link_out_of_the_checkout():
     contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
     assert "**Its file tools never read through a link out of the checkout.**" in contract
-    assert "resolves every path component, symlinks included, inside those roots at open time" in (
-        contract
-    )
+    assert (
+        "resolves every path component, symlinks included, inside those roots and on their own "
+        "mount at open time"
+    ) in contract
     section = _flat(_section("remediate-finding"))
     assert (
         "confines the file tools' reads at open time to its checkout, staged files and the "
@@ -747,7 +748,12 @@ def test_the_callers_confinement_holds_at_the_open():
     contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
     assert "The confinement holds at the open itself" in contract
     assert "a mount namespace that exposes only the allowed roots" in contract
-    assert "`openat2` with `RESOLVE_BENEATH` under an allowed root" in contract
+    assert "it never crosses a mount point inside an allowed root" in contract
+    assert "a mount namespace that exposes only the allowed roots, with no foreign mount" in (
+        contract
+    )
+    assert "`openat2` with `RESOLVE_BENEATH|RESOLVE_NO_XDEV` under an allowed root" in contract
+    assert "`RESOLVE_BENEATH` alone doesn't count" in contract
     assert (
         "A pre-tool hook that resolves the path, checks it against a denylist and then lets the "
         "tool open it separately doesn't count"
