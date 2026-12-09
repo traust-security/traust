@@ -12,7 +12,7 @@
 #       --amalgamator /path/to/amalgamator
 
 # Pinned by digest (ubi9/ubi:latest resolved 2026-11-06); bump deliberately.
-FROM registry.access.redhat.com/ubi9/ubi@sha256:7e9e550cff08de263c70e4808b5d93d3cc9efd371e23e5ef2700919896696609
+FROM registry.access.redhat.com/ubi9/ubi@sha256:1963e00991088221a3405be7eb315a3dbc0be0f1f7440f0bd537d481cf33c83e
 
 ARG GO_VERSION=1.23.8
 # Verified SHA-256 of the official go.dev archive, per architecture. A missing
@@ -86,7 +86,7 @@ RUN python3 -m pip install --no-cache-dir --require-hashes --no-deps \
 # traust is an editable install of its source tree, so it finds harnessing/ and
 # packs/ the way a checkout does.
 ARG TRAUST_REF=e83e2dea1678160fc296e82b0a3e3e2487189e56
-ARG TRAUST_CORE_REF=4ad0f2c64680f8a2eb6267201d0d8b7aa1384d4b
+ARG TRAUST_CORE_REF=5ca81ec3c017c0b1b9b3681618a1ed845e87bedf
 ARG TRAUST_CONTRACTS_REF=bffa9c0ddd021eceb5a1cb23870626332df2be4c
 ARG TRAUST_LEDGER_REF=95fd75ed9b7f548322f528f1fd99263ed6733960
 COPY container/requirements-traust.txt container/requirements-build.txt container/requirements-editable.txt /tmp/
