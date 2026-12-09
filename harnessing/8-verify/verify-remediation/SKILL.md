@@ -845,7 +845,9 @@ prepared-input mode, where `<original-commit>` is `subject.sha` and
 `<patched-commit>` is `work_item.fix_commit`. `--text` shows a file git
 would call binary as lines too. Search those lines as text as well: with a
 shell `grep`, pass `-a` (`grep -a -E '<pattern>'`), because a plain `grep`
-prints only `Binary file ... matches` for a line holding a NUL byte; where
+answers a line holding a NUL byte with only a binary-match notice instead
+of the line (`Binary file ... matches` on stdout, or `grep: ...: binary
+file matches` on stderr from GNU grep 3.5 and later); where
 only the git wrapper runs, read the patch output itself. When that patch
 can't be produced, a scoped file still shows no lines, or a search errors
 or answers only with a binary-match notice, record the mechanical check as

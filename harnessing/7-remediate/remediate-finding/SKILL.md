@@ -218,8 +218,8 @@ Phases 2, 3 and 4 run as written, with these differences:
     and say why in `notes`. Git shows no mode for an untracked path.
     This session's file tools write only regular files, and the caller
     packages an untracked path only as a regular, non-executable file,
-    and confines the file tools' reads to its checkout, staged files and
-    the skill's own files
+    and confines the file tools' reads at open time to its checkout,
+    staged files and the skill's own files, or refuses the session
     ([prepared-input.md](../../../docs/prepared-input.md), the caller's
     contract), so its content is all there is to compare;
   - a kept untracked file only the lookup names: a check hid it with an

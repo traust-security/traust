@@ -694,11 +694,14 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
 def test_the_callers_file_tools_never_read_through_a_link_out_of_the_checkout():
     contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
     assert "**Its file tools never read through a link out of the checkout.**" in contract
-    assert "resolves every path component, symlinks included, inside the allowed roots" in contract
-    section = _flat(_section("remediate-finding"))
-    assert "confines the file tools' reads to its checkout, staged files and the skill's own" in (
-        section
+    assert "resolves every path component, symlinks included, inside those roots at open time" in (
+        contract
     )
+    section = _flat(_section("remediate-finding"))
+    assert (
+        "confines the file tools' reads at open time to its checkout, staged files and the "
+        "skill's own files, or refuses the session"
+    ) in section
 
 
 def test_an_edit_to_an_earlier_findings_untracked_file_is_reviewed(tmp_path):
@@ -743,8 +746,20 @@ def test_a_binary_file_in_scope_is_never_ready(tmp_path):
 def test_the_callers_confinement_holds_at_the_open():
     contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
     assert "The confinement holds at the open itself" in contract
-    assert "A check of the path followed by a separate open isn't enough" in contract
-    assert "a caller that can't confine the open runs no prepared-input session" in contract
+    assert "a mount namespace that exposes only the allowed roots" in contract
+    assert "`openat2` with `RESOLVE_BENEATH` under an allowed root" in contract
+    assert (
+        "A pre-tool hook that resolves the path, checks it against a denylist and then lets the "
+        "tool open it separately doesn't count"
+    ) in contract
+    assert (
+        "A runner that can't confine reads at open time must refuse the prepared-input session "
+        "before it starts"
+    ) in contract
+    assert (
+        "no session runs, nothing is recorded, packaged or pushed, and the run exits non-zero"
+    ) in contract
+    assert "It never runs the session unconfined" in contract
 
 
 def test_prepared_verification_runs_the_pqc_greps_without_a_classification():
@@ -1024,5 +1039,9 @@ def test_the_pqc_search_treats_the_patch_as_text(tmp_path):
     assert b"+GODEBUG=tlsmlkem=0" in found
     plain = subprocess.run(
         ["bash", "-c", "grep -E 'tlsmlkem=0'"], input=raw, capture_output=True, env=_GIT_ENV
-    ).stdout
-    assert b"+GODEBUG" not in plain and b"Binary file" in plain
+    )
+    # BSD grep prints `Binary file ... matches` on stdout; GNU grep 3.5+ prints
+    # `grep: ...: binary file matches` on stderr. Either way the line itself is withheld.
+    notice = (plain.stdout + plain.stderr).lower()
+    assert b"+godebug" not in plain.stdout.lower() and b"binary file" in notice, notice
+    assert "`grep: ...: binary file matches` on stderr from GNU grep 3.5 and later" in step
