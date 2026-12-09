@@ -111,7 +111,7 @@ substituting a ref.
 ## The caller's contract
 
 A caller that runs a skill in its prepared-input mode on a checkout it
-packages afterwards (SCI's worker is one) owes the skill three things:
+packages afterwards (SCI's worker is one) owes the skill four things:
 
 1. **It packages only a ready report.** `/remediate-finding` writes
    `summary.ready_for_review` on every report: `true` only when the checks
@@ -145,3 +145,10 @@ packages afterwards (SCI's worker is one) owes the skill three things:
    removal names its file by its raw name, decoded from git's C-quoting, and
    the caller matches that name on its bytes against the tracked files at
    the audited commit. It never matches git's quoted form.
+4. **Its file tools never read through a link out of the checkout.** The
+   skill reads an untracked file back with the session's file tools after
+   the checks, and a check can replace that file with a symlink. Git can't
+   show that, so the caller confines the file tools' reads to the checkout,
+   the inputs and output directory it staged and the skill's own files,
+   resolving every symlink before the check. A read whose resolved target
+   is anywhere else is refused.

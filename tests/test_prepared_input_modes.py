@@ -490,7 +490,7 @@ def test_a_check_that_puts_a_mode_only_change_back_is_reviewed(tmp_path):
     section = _flat(_section("remediate-finding"))
     assert "an empty diff included" in section
     assert "put the file back as it is at `subject.sha`" in section
-    assert "the reviewer also gets the diff you kept before the checks" in section
+    assert "the reviewer also gets the diff you kept before your first edit" in section
     assert (
         "keep its `files_changed` entry with `additions` and `deletions` of 0, and name the "
         "reversal in `notes`"
@@ -591,7 +591,7 @@ def test_the_caller_restores_records_and_packages_only_what_the_review_saw():
     """The caller's contract covers a failed restore, a missing report, an untracked path's mode
     and a declared removal's raw name."""
     contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
-    assert "owes the skill three things" in _flat(SHARED.read_text(encoding="utf-8"))
+    assert "owes the skill four things" in _flat(SHARED.read_text(encoding="utf-8"))
     assert "when it can't restore the checkout, it runs no later session on it" in contract
     assert "With no report at all, it still records a `checks_failed` result" in contract
     assert "built only from facts it attests itself" in contract
@@ -613,3 +613,55 @@ def test_a_regression_review_without_a_differential_never_compares_missing_facts
     assert "name the mechanical checks that did run, such as 5d's greps" in regressions
     assert "With a differential, any fact in the patched-checkout re-scan" in regressions
     assert "had no mechanical pass" not in regressions
+
+
+def test_an_edit_that_undoes_an_earlier_patch_is_reviewed(tmp_path):
+    """The starting state is kept before the first edit, so an edit of this session that puts an
+    earlier finding's file back as it is at `subject.sha` reaches the reviewer and the report."""
+    section = _flat(_section("remediate-finding"))
+    assert "Also keep, before that first edit, the state of every file the record lists" in section
+    assert "the reviewer also gets the diff you kept before your first edit" in section
+    assert "a return to `subject.sha` (an empty diff now), by your edit or by a check" in section
+    assert "A kept file this session put back as it is at `subject.sha`, by your edit or by a" in (
+        section
+    )
+    repo = _repo(tmp_path)
+    (repo / "app.go").write_text("audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "app.go").write_text("earlier finding's fix\n")
+    start = _kept_state(section, repo, "app.go")
+    (repo / "app.go").write_text("audited\n")  # this session's edit undoes it
+    before_checks = _kept_state(section, repo, "app.go")
+    assert before_checks == ("", "") and "+earlier finding's fix" in start[1]
+
+
+def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
+    """An untracked file an earlier finding added has no deletion entry when a check removes
+    it: it just leaves the listing, which the report can't carry, so the patch isn't ready."""
+    section = _flat(_section("remediate-finding"))
+    assert "a kept untracked file the new listing no longer lists" in section
+    assert "The report can't carry that loss" in section
+    assert (
+        "Write `summary.ready_for_review: false` and name the file in `notes`, so the caller "
+        "packages nothing and restores the file with the checkout"
+    ) in section
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
+    repo = _repo(tmp_path)
+    (repo / "app.go").write_text("audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "added.go").write_text("earlier finding\n")
+    assert _run(listing, repo).splitlines() == ["? added.go"]
+    (repo / "added.go").unlink()  # the check
+    assert _run(listing, repo) == ""
+
+
+def test_the_callers_file_tools_never_read_through_a_link_out_of_the_checkout():
+    contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
+    assert "**Its file tools never read through a link out of the checkout.**" in contract
+    assert "resolving every symlink before the check" in contract
+    section = _flat(_section("remediate-finding"))
+    assert "confines the file tools' reads to its checkout, staged files and the skill's own" in (
+        section
+    )

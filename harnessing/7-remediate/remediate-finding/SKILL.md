@@ -169,7 +169,10 @@ Phases 2, 3 and 4 run as written, with these differences:
   one path each, so each side is its own entry): with
   `--finding`, these are the caller's patches for earlier findings, and they
   aren't this report's. Keep the content of every file you read before
-  editing it.
+  editing it. Also keep, before that first edit, the state of every file
+  the record lists, taken as the Phase 4 bullet below says. That is the
+  session's starting state, and Phase 5b compares with it, so an edit of
+  yours that undoes an earlier finding's patch shows too.
 - **Phase 2 is per item.** An item already fixed at `subject.sha` is left out
   of the patch and named in `notes`. The report is `abandoned` only when every
   item in scope is already fixed.
@@ -205,9 +208,17 @@ Phases 2, 3 and 4 run as written, with these differences:
     A path under a directory a symlink replaced isn't listed, and the
     directory is, as a new entry. Git shows no mode for an untracked path.
     This session's file tools write only regular files, and the caller
-    packages an untracked path only as a regular, non-executable file
+    packages an untracked path only as a regular, non-executable file,
+    and confines the file tools' reads to its checkout, staged files and
+    the skill's own files
     ([prepared-input.md](../../../docs/prepared-input.md), the caller's
-    contract), so its content is all there is to compare.
+    contract), so its content is all there is to compare;
+  - a kept untracked file the new listing no longer lists. The checks
+    removed it, or replaced its directory. The report can't carry that
+    loss: a `deleted` row declares untracking a file tracked at
+    `subject.sha`, and this one isn't. Write
+    `summary.ready_for_review: false` and name the file in `notes`, so the
+    caller packages nothing and restores the file with the checkout.
 
   The caller packages it all the same, so treat it like your own edits,
   in the review and in `files_changed`, and name it in `notes`. A
@@ -217,9 +228,10 @@ Phases 2, 3 and 4 run as written, with these differences:
   ':(literal)<file>'` for each tracked file edited (staged changes
   included), the full content of each file created, and each declared
   removal's path. For a tracked file the worktree already changed before
-  the session, the reviewer also gets the diff you kept before the checks:
-  the caller packages the change from that state, and a return to
-  `subject.sha` (an empty diff now) shows only beside it. A REJECT blocks the caller's packaging as it blocks the
+  the session, the reviewer also gets the diff you kept before your first
+  edit: the caller packages the change from that state, and a return to
+  `subject.sha` (an empty diff now), by your edit or by a check, shows
+  only beside it. A REJECT blocks the caller's packaging as it blocks the
   push: write `summary.ready_for_review: false`, and record REJECT and the
   reason in `notes`. The caller then packages nothing from this session,
   the files it created included, and returns its checkout to the state
@@ -267,8 +279,8 @@ the input:
   but leaves out `additions` and `deletions`, and adds no lines to
   `diffstat`: a binary blob's newline bytes are not lines. A file the
   worktree already changed before the session counts its earlier change
-  too: name it in `notes`. A kept file a check put back as it is at
-  `subject.sha` has no numstat row: keep its `files_changed` entry with
+  too: name it in `notes`. A kept file this session put back as it is at
+  `subject.sha`, by your edit or by a check, has no numstat row: keep its `files_changed` entry with
   `additions` and `deletions` of 0, and name the reversal in `notes`.
   `diffstat` totals those rows. On the
   `abandoned` path, use `assemble`'s row: `{"path": "(no changes)",
