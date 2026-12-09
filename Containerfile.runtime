@@ -11,7 +11,7 @@
 #
 # Rebuilt on every merge, regardless of whether the pinned tools changed.
 
-ARG TOOLS_IMAGE
+ARG TOOLS_IMAGE=quay.io/redhat-services-prod/source-code-intelligence-tenant/traust/traust-tools:latest@sha256:f84e28f6e57f580e797cbb9b753c3364d739df38ccad410050b4f4dcb39bdc2b
 ARG TOOLCHAIN_HASH=unknown
 ARG VCS_REF=unknown
 # The continuous-ops service (`traust-engine run|claim`), installed beside traust, not into it.
