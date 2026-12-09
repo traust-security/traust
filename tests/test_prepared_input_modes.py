@@ -559,7 +559,7 @@ def test_kept_reads_never_leave_the_checkout(tmp_path):
     section = _flat(_section("remediate-finding"))
     assert "Read a tracked file's state only through git" in section
     assert "these reads never leave the checkout" in section
-    assert "Read it back with the file tools only while the new listing still lists that path" in (
+    assert "Read the file back with the file tools only when the new listing or that lookup" in (
         section
     )
     outside = tmp_path / "outside"
@@ -666,6 +666,7 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
     section = _flat(_section("remediate-finding"))
     assert "a kept untracked file that neither the new listing nor" in section
     assert "lists an untracked file whatever the ignore rules say" in section
+    assert "A file a check only hid with an ignore rule is still named by the lookup" in section
     assert "The report can't carry that loss" in section
     assert (
         "Write `summary.ready_for_review: false` and name the file in `notes`, so the caller "
@@ -676,12 +677,12 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
     (repo / "app.go").write_text("audited\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "audited")
-    others = _command(section, "git -C <repo> ls-files --others --")
+    others = _command(section, "git -C <repo> ls-files --others")
     (repo / "added.go").write_text("earlier finding\n")
     assert _run(listing, repo).splitlines() == ["? added.go"]
     (repo / ".gitignore").write_text("added.go\n")  # a check only hides it
     assert "? added.go" not in _run(listing, repo).splitlines()
-    assert _run(others, repo, file="added.go") == "added.go\n"  # still there: not a loss
+    assert _run(others, repo, file="added.go").endswith("\tadded.go\n")  # still there
     (repo / ".gitignore").unlink()
     (repo / "added.go").unlink()  # the check removes it
     assert _run(listing, repo) == ""
@@ -723,8 +724,8 @@ def test_a_binary_file_in_scope_is_never_ready(tmp_path):
     scope (other than a declared removal) leaves the report unready."""
     section = _flat(_section("remediate-finding"))
     assert (
-        "A file in scope whose diff git shows only as `Binary files ... differ`, other than a "
-        "declared removal, can't be reviewed: write `summary.ready_for_review: false`"
+        "A file in scope that git sees as binary, other than a declared removal, can't be "
+        "reviewed: a tracked file whose diff shows only `Binary files ... differ`"
     ) in section
     review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
     repo = _repo(tmp_path)
@@ -753,4 +754,103 @@ def test_prepared_verification_runs_the_pqc_greps_without_a_classification():
     step = _phase("verify-remediation", "#### 5d.")
     assert "In prepared-input mode the input carries no `pqc_classification`" in step
     assert "run the three greps on every prepared diff" in step
-    assert "never invent or restate a tag the input doesn't carry" in step
+    assert "In prepared-input mode there is no original tag to restate" in step
+
+
+def test_every_git_command_the_prepared_mode_runs_is_granted():
+    """A headless run restricted to the frontmatter grants can run each `git -C <repo> <sub>`
+    the mode prescribes, the `ls-files` lookup included, and a refused lookup is never read as
+    an empty result."""
+    grants = _frontmatter("remediate-finding")["allowed-tools"]
+    section = _flat(_section("remediate-finding"))
+    subs = set(re.findall(r"`git -C <repo> ([a-z-]+)", section))
+    assert "ls-files" in subs, subs
+    missing = sorted(sub for sub in subs if f"Bash(git -C * {sub}:*)" not in grants)
+    assert not missing, missing
+    assert "When the lookup fails or is refused" in section
+    assert "the patch isn't ready: write `summary.ready_for_review: false`" in section
+
+
+def test_a_check_that_rewrites_and_hides_an_earlier_file_is_still_compared(tmp_path):
+    """A check rewrites an earlier finding's untracked file and adds an ignore rule for it: the
+    listing drops it, the lookup still names it, and that authorizes the read that compares it."""
+    section = _flat(_section("remediate-finding"))
+    assert (
+        "Read the file back with the file tools only when the new listing or that lookup names"
+        in (section)
+    )
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
+    lookup = _command(section, "git -C <repo> ls-files --others")
+    repo = _repo(tmp_path)
+    (repo / "app.go").write_text("audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "app_test.go").write_text("assert fixed\n")  # the earlier finding's test
+    kept = (repo / "app_test.go").read_text()
+    (repo / "app_test.go").write_text("\n")  # the check rewrites it ...
+    (repo / ".git" / "info" / "exclude").write_text("app_test.go\n")  # ... and hides it
+    assert "? app_test.go" not in _run(listing, repo).splitlines()
+    assert _run(lookup, repo, file="app_test.go").endswith("\tapp_test.go\n")
+    assert (repo / "app_test.go").read_text() != kept
+
+
+def test_an_untracked_binary_a_check_writes_is_never_ready(tmp_path):
+    """An untracked file has no `Binary files ... differ` marker; the lookup's `w/-text` column
+    is what marks it binary, and that leaves the report unready."""
+    section = _flat(_section("remediate-finding"))
+    assert "an untracked file (created by you or a check, or changed) whose lookup row reads" in (
+        section
+    )
+    assert "`w/-text`. Write `summary.ready_for_review: false`" in section
+    lookup = _command(section, "git -C <repo> ls-files --others")
+    repo = _repo(tmp_path)
+    (repo / "app.go").write_text("audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "made.bin").write_bytes(b"\x00\x01binary\n")  # the check
+    (repo / "made.txt").write_text("text\n")
+    assert "w/-text" in _run(lookup, repo, file="made.bin")
+    assert "w/-text" not in _run(lookup, repo, file="made.txt")
+
+
+def test_the_pqc_greps_read_the_patch_lines_not_the_stat(tmp_path):
+    """5d greps the added and removed lines of the full patch: a kill-switch the patch adds is in
+    its hunk and absent from the `--stat` summary."""
+    step = _phase("verify-remediation", "#### 5d.")
+    assert "never over Phase 2c's `--stat` summary" in step
+    assert "record the mechanical check as unavailable in `notes`, never as a pass" in step
+    patch = re.findall(r"`(git -C <repo> diff [^`]*)`", step)
+    assert len(patch) == 1, patch
+    repo = _repo(tmp_path)
+    (repo / "env.conf").write_text("A=1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    audited = _git(repo, "rev-parse", "HEAD").strip()
+    (repo / "env.conf").write_text("A=1\nGODEBUG=tlsmlkem=0\n")
+    _git(repo, "commit", "-qam", "fix")
+    fixed = _git(repo, "rev-parse", "HEAD").strip()
+    command = patch[0].replace("<scoped files>", "env.conf")
+    lines = _run(command, repo, **{"original-commit": audited, "patched-commit": fixed})
+    assert "+GODEBUG=tlsmlkem=0" in lines
+    stat = _git(repo, "diff", f"{audited}..{fixed}", "--stat")
+    assert "tlsmlkem" not in stat
+
+
+def test_a_pqc_regression_has_its_own_tag_and_no_resolution_field():
+    """The regression schema has no `resolution` and rejects undeclared fields, so a 5d hit is a
+    plain `REG-*` row; its `pqc_classification` classifies the new regression in every mode, while
+    a prepared verification entry restates no original tag."""
+    schema = json.loads(
+        resources.files("traust_contracts")
+        .joinpath("artifacts_schema/v1/verification.schema.json")
+        .read_text()
+    )
+    regression = schema["$defs"]["regression"]
+    assert regression["additionalProperties"] is False
+    assert "resolution" not in regression["properties"]
+    assert "pqc_classification" in regression["properties"]
+    step = _phase("verify-remediation", "#### 5d.")
+    assert "`resolution: regression_introduced`" not in step
+    assert "The regression schema has no `resolution` field and rejects undeclared ones" in step
+    assert "That tag classifies the new regression from its own evidence, in every mode" in step
+    assert "the verification entry carries none" in step

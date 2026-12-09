@@ -19,6 +19,9 @@ allowed-tools:
   - Bash(git -C * log:*)
   # prepared-input mode: confirm the caller's checkout is the audited commit
   - Bash(git -C * rev-parse:*)
+  # prepared-input mode: look up an untracked file whatever the ignore rules
+  # say, and whether git sees its content as binary (read-only)
+  - Bash(git -C * ls-files:*)
   # Read-only git only, `-C <dir>` forms included: no `git add` / `git
   # commit` / `git checkout` grant in any shape, by design (followup ask E). The agent never
   # creates git objects — push_fix.sh commits a file-level snapshot of the
@@ -203,22 +206,27 @@ Phases 2, 3 and 4 run as written, with these differences:
     earlier finding left changed, flip only its executable bit, retarget a
     symlink to identical bytes, or put the file back as it is at
     `subject.sha`, and its status line can look the same;
-  - a kept untracked file whose content differs. Read it back with the
-    file tools only while the new listing still lists that path itself.
-    A path under a directory a symlink replaced isn't listed, and the
-    directory is, as a new entry. Git shows no mode for an untracked path.
+  - a kept untracked file whose content differs. Look each kept or new
+    untracked file up with
+    `git -C <repo> ls-files --others --eol -- ':(literal)<file>'`. It
+    lists an untracked file whatever the ignore rules say, and its `w/`
+    column reads `w/-text` when git sees the content as binary. Read the
+    file back with the file tools only when the new listing or that lookup
+    names that exact path. A path under a directory a symlink replaced is
+    named by neither, and the directory is listed as a new entry. When the
+    lookup fails or is refused, or the file tools can't read the whole
+    file, the patch isn't ready: write `summary.ready_for_review: false`
+    and say why in `notes`. Git shows no mode for an untracked path.
     This session's file tools write only regular files, and the caller
     packages an untracked path only as a regular, non-executable file,
     and confines the file tools' reads to its checkout, staged files and
     the skill's own files
     ([prepared-input.md](../../../docs/prepared-input.md), the caller's
     contract), so its content is all there is to compare;
-  - a kept untracked file that neither the new listing nor
-    `git -C <repo> ls-files --others -- ':(literal)<file>'` names. The
-    checks removed it, or replaced its directory. (That second command
-    lists an untracked file whatever the ignore rules say, so a file a
-    check only hid with an ignore rule is still there: compare its content
-    as above.) The report can't carry that
+  - a kept untracked file that neither the new listing nor that lookup
+    names. The checks removed it, or replaced its directory. (A file a
+    check only hid with an ignore rule is still named by the lookup:
+    compare its content as above.) The report can't carry that
     loss: a `deleted` row declares untracking a file tracked at
     `subject.sha`, and this one isn't. Write
     `summary.ready_for_review: false` and name the file in `notes`, so the
@@ -238,9 +246,11 @@ Phases 2, 3 and 4 run as written, with these differences:
   only beside it. For an untracked file the worktree already had before
   the session (an earlier finding's new test, say) that this session or a
   check changed, the reviewer gets the content you kept before your first
-  edit beside its current content. A file in scope whose diff git shows
-  only as `Binary files ... differ`, other than a declared removal, can't
-  be reviewed: write `summary.ready_for_review: false` and name it in
+  edit beside its current content. A file in scope that git sees as
+  binary, other than a declared removal, can't be reviewed: a tracked
+  file whose diff shows only `Binary files ... differ`, or an untracked
+  file (created by you or a check, or changed) whose lookup row reads
+  `w/-text`. Write `summary.ready_for_review: false` and name it in
   `notes`. A REJECT blocks the caller's packaging as it blocks the
   push: write `summary.ready_for_review: false`, and record REJECT and the
   reason in `notes`. The caller then packages nothing from this session,

@@ -833,12 +833,18 @@ see [Validity authoring](../../../docs/report-structure.md#validity-authoring).
 #### 5d. PQC don't-regress checks
 
 When the original finding carries a `pqc_classification`, or the diff scope
-touches crypto configuration, run three mechanical greps over the Phase 2c
-diff before the manual pass. In prepared-input mode the input carries no
-`pqc_classification` (an item's labels are only `category` and `owasp-llm`),
-so run the three greps on every prepared diff, say in `notes` that the
-original classification is unavailable, and never invent or restate a tag
-the input doesn't carry. Each grep is a table-anchored regression class from
+touches crypto configuration, run three mechanical greps before the manual
+pass. Run them over the added and removed lines of the full patch for the
+5a scope, never over Phase 2c's `--stat` summary, which names files and
+counts but no lines:
+`git -C <repo> diff --no-ext-diff --no-textconv <original-commit>..<patched-commit> -- <scoped files>`
+(in prepared-input mode, `<original-commit>` is `subject.sha` and
+`<patched-commit>` is `work_item.fix_commit`). When that patch can't be
+produced, record the mechanical check as unavailable in `notes`, never as a
+pass. In prepared-input mode the input carries no `pqc_classification` (an
+item's labels are only `category` and `owasp-llm`), so run the three greps
+on every prepared diff and say in `notes` that the original
+classification is unavailable. Each grep is a table-anchored regression class from
 [`../../pqc-readiness/notes/reference/pqc-readiness-decision-tree.json`](../../3-audit/pqc-readiness/notes/reference/pqc-readiness-decision-tree.json):
 
 1. **Kill-switch reintroduction** — `GODEBUG=` values containing
@@ -853,13 +859,19 @@ the input doesn't carry. Each grep is a table-anchored regression class from
    base image moved to an older OpenSSL line (UBI10→UBI9/8, or
    rpms.lock.yaml NEVRA regression on openssl-libs), JDK dropped below 24.
 
-A hit is a regression like any other: file it as `REG-*` with
-`resolution: regression_introduced`, tag it with the matching
-`pqc_classification` (`pqc-blocker-config` for classes 1–2) and
-`remediation_effort`, and severity per CVSS as usual (these are typically
-informational/hardening unless they also break something classical). If the
-original finding was PQC-tagged and the fix stands, restate the tag in the
-verification entry so downstream roll-ups keep the classification.
+A hit is a regression like any other: file it as a `REG-*` regression with
+5c's structure. The regression schema has no `resolution` field and rejects
+undeclared ones; `regression_introduced` is a ledger disposition, never a
+field you write on the row. Give the regression its own
+`pqc_classification`, taken from the hit's class in the table
+(`pqc-blocker-config` for classes 1–2), and its `remediation_effort`, and
+set severity per CVSS as usual (these are typically informational/hardening
+unless they also break something classical). That tag classifies the new
+regression from its own evidence, in every mode. If the original finding
+was PQC-tagged and the fix stands, restate the tag in the verification
+entry so downstream roll-ups keep the classification. In prepared-input
+mode there is no original tag to restate, so the verification entry
+carries none.
 Likewise, when the original finding carries `isolation_dimensions` /
 `isolation_boundary`, restate those tags in the verification
 entry so isolation roll-ups keep the tenant-boundary context.
