@@ -11,11 +11,17 @@
 #
 # Rebuilt on every merge, regardless of whether the pinned tools changed.
 
-ARG TOOLS_IMAGE
+# Konflux builds pass the tools image by tag (bumped to a digest by mintmaker's
+# pinDigests once merged — the traust-tools component nudges this component on every
+# tools rebuild). Local builds always override via scripts/build-toolchain-image.sh,
+# which passes the exact digest of the tools image it just produced.
+ARG TOOLS_IMAGE=quay.io/redhat-user-workloads/source-code-intelligence-tenant/traust/traust-tools:latest
 ARG TOOLCHAIN_HASH=unknown
 ARG VCS_REF=unknown
-# The continuous-ops service (`traust-engine run|claim`), installed beside traust, not into it.
-ARG TRAUST_ENGINE_SHA=779471df5b9473bbf31cf0ad78d213f88bda9153
+# The continuous-ops service (`traust-engine run|claim|healthz`), installed beside traust, not into it.
+# Pin past c82854b: that wheel predates the `healthz` subcommand (traust-engine#187), which the
+# deployment's claim probes invoke.
+ARG TRAUST_ENGINE_SHA=6ff7b7948b1f526cd645863b15609aeb5d77a086
 # The interpreter traust runs on, uv-managed: the code-facts scans parse target Python with its
 # `ast`, so it must read current syntax. uv verifies the download against the checksum its pinned
 # release carries.
@@ -50,10 +56,24 @@ COPY LICENSES/ ./LICENSES/
 # mounted traust.yaml points at postgresql+psycopg needs psycopg, not a rebuild.
 RUN uv sync --frozen --no-dev --no-editable --extra s3 --extra postgres --python "${PYTHON_VERSION}"
 
+# The engine RUNS from this uv-tool venv, not the harness venv — so the tool venv must carry
+# the same pinned traust stack as the harness, plus the `traust` package itself (the security
+# pack's router spec `traust.ops.router:SecurityRouter` imports it there). The engine's own
+# [tool.uv.sources] pin DIFFERENT traust-core/contracts/ledger SHAs than this repo's uv.lock,
+# so the overrides file (generated from uv.lock itself, never hand-copied) re-points the
+# resolution at the harness pins. The smoke test also asserts the two venvs agree, so any
+# future drift fails the build regardless of how the resolution is expressed.
 ARG TRAUST_ENGINE_SHA
-RUN UV_TOOL_DIR=/opt/traust-engine/tools UV_TOOL_BIN_DIR=/opt/traust-engine/bin \
-    uv tool install --python "${PYTHON_VERSION}" \
-    "traust-engine @ git+https://github.com/traust-security/traust-engine@${TRAUST_ENGINE_SHA}"
+RUN python3.11 -c "import tomllib; \
+lock = tomllib.load(open('uv.lock', 'rb')); \
+names = ('traust-contracts', 'traust-core', 'traust-ledger'); \
+print('\n'.join(f\"{p['name']} @ git+{p['source']['git'].split('?')[0].split('#')[0]}@{p['source']['git'].split('#')[1]}\" \
+for name in names for p in lock['package'] if p['name'] == name))" > /tmp/tool-overrides.txt \
+    && cat /tmp/tool-overrides.txt \
+    && UV_TOOL_DIR=/opt/traust-engine/tools UV_TOOL_BIN_DIR=/opt/traust-engine/bin \
+    uv tool install --python "${PYTHON_VERSION}" --overrides /tmp/tool-overrides.txt \
+    "traust-engine @ git+https://github.com/traust-security/traust-engine@${TRAUST_ENGINE_SHA}" \
+    --with "traust @ file:///opt/traust"
 
 # --- Runtime: the pinned tools image, extended with the traust Python stack ---
 FROM ${TOOLS_IMAGE} AS runtime
@@ -114,6 +134,15 @@ platform.python_version()" "${PYTHON_VERSION}" \
 print({n: v(n) for n in ('traust', 'traust-ledger', 'traust-contracts', 'traust-core')})" \
     && python -m traust.cli --help >/dev/null \
     && traust-engine --help >/dev/null \
+    && traust-engine --help | grep -q healthz \
+    && /opt/traust-engine/tools/traust-engine/bin/python -c "from traust.ops.router import SecurityRouter; \
+print('uv-tool venv: traust.ops.router.SecurityRouter importable')" \
+    && for pkg in traust-core traust-contracts traust-ledger; do \
+         pin="$(python -c "import json,importlib.metadata as m; print(json.loads(m.distribution('$pkg').read_text('direct_url.json'))['vcs_info']['commit_id'])")"; \
+         tool="$(/opt/traust-engine/tools/traust-engine/bin/python -c "import json,importlib.metadata as m; print(json.loads(m.distribution('$pkg').read_text('direct_url.json'))['vcs_info']['commit_id'])")"; \
+         echo "$pkg: harness=$pin uv-tool=$tool"; \
+         test "$pin" = "$tool" || { echo "FATAL: $pkg SHA skew between harness and uv-tool venvs" >&2; exit 1; }; \
+       done \
     && TRAUST_CONFIG_HOME=/tmp/smoke-home python3 -c "from traust.context import load; \
 from traust.paths import OPENGREP_RULES_DIR as r; load(); \
 assert any(r.rglob('*.yaml')), f'no opengrep rules under {r}'" \
@@ -121,7 +150,7 @@ assert any(r.rglob('*.yaml')), f'no opengrep rules under {r}'" \
 h = pathlib.Path(os.environ['HOME']); d = h / '.traust' / 'logs'; d.mkdir(parents=True, exist_ok=True); \
 (d / 'smoke.log').write_text('ok'); assert (d / 'smoke.log').read_text() == 'ok'; \
 shutil.rmtree(h / '.traust'); print('HOME writable (and clean):', d)" \
-    && echo "runtime image verified: traust stack importable, CLIs run, the pack loads, HOME is writable"
+    && echo "runtime image verified: traust stack importable, CLIs run, healthz present, uv-tool venv matches harness pins, the pack loads, HOME is writable"
 
 WORKDIR /workspace
 ENTRYPOINT ["/opt/traust/.venv/bin/python", "-m", "traust.cli"]
