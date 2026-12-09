@@ -19,8 +19,8 @@ allowed-tools:
   - Bash(git -C * log:*)
   # prepared-input mode: confirm the caller's checkout is the audited commit
   - Bash(git -C * rev-parse:*)
-  # prepared-input mode: look up an untracked file whatever the ignore rules
-  # say, and whether git sees its content as binary (read-only)
+  # prepared-input mode: look up an untracked file by name whatever the
+  # ignore rules say (read-only; reads no file content)
   - Bash(git -C * ls-files:*)
   # Read-only git only, `-C <dir>` forms included: no `git add` / `git
   # commit` / `git checkout` grant in any shape, by design (followup ask E). The agent never
@@ -208,14 +208,13 @@ Phases 2, 3 and 4 run as written, with these differences:
     `subject.sha`, and its status line can look the same;
   - a kept untracked file whose content differs. Look each kept or new
     untracked file up with
-    `git -C <repo> ls-files --others --eol -- ':(literal)<file>'`. It
-    lists an untracked file whatever the ignore rules say, and its `w/`
-    column reads `w/-text` when git sees the content as binary. Read the
-    file back with the file tools only when the new listing or that lookup
-    names that exact path. A path under a directory a symlink replaced is
-    named by neither, and the directory is listed as a new entry. When the
-    lookup fails or is refused, or the file tools can't read the whole
-    file, the patch isn't ready: write `summary.ready_for_review: false`
+    `git -C <repo> ls-files --others -- ':(literal)<file>'`. It names an
+    untracked file whatever the ignore rules say, and reads only the
+    directory, never the file's content. Read the file back with the file
+    tools only when the new listing or that lookup names that exact path.
+    A path under a directory a symlink replaced is named by neither, and
+    the directory is listed as a new entry. When the lookup fails or is
+    refused, the patch isn't ready: write `summary.ready_for_review: false`
     and say why in `notes`. Git shows no mode for an untracked path.
     This session's file tools write only regular files, and the caller
     packages an untracked path only as a regular, non-executable file,
@@ -223,10 +222,15 @@ Phases 2, 3 and 4 run as written, with these differences:
     the skill's own files
     ([prepared-input.md](../../../docs/prepared-input.md), the caller's
     contract), so its content is all there is to compare;
+  - a kept untracked file only the lookup names: a check hid it with an
+    ignore rule. One the worktree had before the session is an earlier
+    finding's file, which the caller's packaging base already tracks, so
+    compare its content as above. One this session created isn't tracked
+    anywhere, and the caller's packaging skips an ignored file it doesn't
+    track, so the report would name a file the fix lacks. Write
+    `summary.ready_for_review: false` and name it in `notes`;
   - a kept untracked file that neither the new listing nor that lookup
-    names. The checks removed it, or replaced its directory. (A file a
-    check only hid with an ignore rule is still named by the lookup:
-    compare its content as above.) The report can't carry that
+    names. The checks removed it, or replaced its directory. The report can't carry that
     loss: a `deleted` row declares untracking a file tracked at
     `subject.sha`, and this one isn't. Write
     `summary.ready_for_review: false` and name the file in `notes`, so the
@@ -246,12 +250,13 @@ Phases 2, 3 and 4 run as written, with these differences:
   only beside it. For an untracked file the worktree already had before
   the session (an earlier finding's new test, say) that this session or a
   check changed, the reviewer gets the content you kept before your first
-  edit beside its current content. A file in scope that git sees as
-  binary, other than a declared removal, can't be reviewed: a tracked
-  file whose diff shows only `Binary files ... differ`, or an untracked
-  file (created by you or a check, or changed) whose lookup row reads
-  `w/-text`. Write `summary.ready_for_review: false` and name it in
-  `notes`. A REJECT blocks the caller's packaging as it blocks the
+  edit beside its current content. A file in scope the reviewer can't
+  read whole as text can't be reviewed: a tracked file whose diff shows
+  only `Binary files ... differ`, other than a declared removal, or an
+  untracked file (created by you or a check, or changed) that the file
+  tools can't return whole as text in one read: binary content such as a
+  NUL byte, more than one read returns, or a refused read. Write
+  `summary.ready_for_review: false` and name it in `notes`. A REJECT blocks the caller's packaging as it blocks the
   push: write `summary.ready_for_review: false`, and record REJECT and the
   reason in `notes`. The caller then packages nothing from this session,
   the files it created included, and returns its checkout to the state

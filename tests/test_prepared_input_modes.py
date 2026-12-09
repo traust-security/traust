@@ -665,8 +665,10 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
     it: it just leaves the listing, which the report can't carry, so the patch isn't ready."""
     section = _flat(_section("remediate-finding"))
     assert "a kept untracked file that neither the new listing nor" in section
-    assert "lists an untracked file whatever the ignore rules say" in section
-    assert "A file a check only hid with an ignore rule is still named by the lookup" in section
+    assert "names an untracked file whatever the ignore rules say" in section
+    assert "a kept untracked file only the lookup names: a check hid it with an ignore rule" in (
+        section
+    )
     assert "The report can't carry that loss" in section
     assert (
         "Write `summary.ready_for_review: false` and name the file in `notes`, so the caller "
@@ -682,7 +684,7 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
     assert _run(listing, repo).splitlines() == ["? added.go"]
     (repo / ".gitignore").write_text("added.go\n")  # a check only hides it
     assert "? added.go" not in _run(listing, repo).splitlines()
-    assert _run(others, repo, file="added.go").endswith("\tadded.go\n")  # still there
+    assert _run(others, repo, file="added.go") == "added.go\n"  # still there: not a loss
     (repo / ".gitignore").unlink()
     (repo / "added.go").unlink()  # the check removes it
     assert _run(listing, repo) == ""
@@ -724,8 +726,8 @@ def test_a_binary_file_in_scope_is_never_ready(tmp_path):
     scope (other than a declared removal) leaves the report unready."""
     section = _flat(_section("remediate-finding"))
     assert (
-        "A file in scope that git sees as binary, other than a declared removal, can't be "
-        "reviewed: a tracked file whose diff shows only `Binary files ... differ`"
+        "A file in scope the reviewer can't read whole as text can't be reviewed: a tracked "
+        "file whose diff shows only `Binary files ... differ`, other than a declared removal"
     ) in section
     review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
     repo = _repo(tmp_path)
@@ -790,27 +792,59 @@ def test_a_check_that_rewrites_and_hides_an_earlier_file_is_still_compared(tmp_p
     (repo / "app_test.go").write_text("\n")  # the check rewrites it ...
     (repo / ".git" / "info" / "exclude").write_text("app_test.go\n")  # ... and hides it
     assert "? app_test.go" not in _run(listing, repo).splitlines()
-    assert _run(lookup, repo, file="app_test.go").endswith("\tapp_test.go\n")
+    assert _run(lookup, repo, file="app_test.go") == "app_test.go\n"
     assert (repo / "app_test.go").read_text() != kept
 
 
-def test_an_untracked_binary_a_check_writes_is_never_ready(tmp_path):
-    """An untracked file has no `Binary files ... differ` marker; the lookup's `w/-text` column
-    is what marks it binary, and that leaves the report unready."""
+def test_an_untracked_binary_a_check_writes_is_never_ready():
+    """An untracked file has no `Binary files ... differ` marker, and the lookup reads no content:
+    a file the file tools can't return whole as text in one read leaves the report unready."""
     section = _flat(_section("remediate-finding"))
-    assert "an untracked file (created by you or a check, or changed) whose lookup row reads" in (
-        section
-    )
-    assert "`w/-text`. Write `summary.ready_for_review: false`" in section
+    assert (
+        "untracked file (created by you or a check, or changed) that the file tools can't "
+        "return whole as text in one read: binary content such as a NUL byte, more than one "
+        "read returns, or a refused read. Write `summary.ready_for_review: false`"
+    ) in section
+
+
+def test_the_untracked_lookup_reads_names_never_content(tmp_path):
+    """The lookup only establishes that a path exists: no `--eol`, which would read each file
+    whole into git's memory and open it outside the file tools' confinement."""
+    section = _flat(_section("remediate-finding"))
+    lookup = _command(section, "git -C <repo> ls-files --others")
+    assert lookup == "git -C <repo> ls-files --others -- ':(literal)<file>'", lookup
+    assert "--eol" not in section
+    assert "reads only the directory, never the file's content" in section
+    repo = _repo(tmp_path)
+    (repo / "app.go").write_text("audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "made.bin").write_bytes(b"\x00\x01binary\n")
+    assert _run(lookup, repo, file="made.bin") == "made.bin\n"
+
+
+def test_a_file_this_session_created_and_a_check_hid_is_never_ready(tmp_path):
+    """A file this session created that a check then ignores is still on disk, but the caller's
+    packaging skips an ignored file it doesn't track: the report would name a file the fix lacks."""
+    section = _flat(_section("remediate-finding"))
+    assert "One the worktree had before the session is an earlier finding's file" in section
+    assert (
+        "One this session created isn't tracked anywhere, and the caller's packaging skips an "
+        "ignored file it doesn't track, so the report would name a file the fix lacks"
+    ) in section
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
     lookup = _command(section, "git -C <repo> ls-files --others")
     repo = _repo(tmp_path)
     (repo / "app.go").write_text("audited\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "audited")
-    (repo / "made.bin").write_bytes(b"\x00\x01binary\n")  # the check
-    (repo / "made.txt").write_text("text\n")
-    assert "w/-text" in _run(lookup, repo, file="made.bin")
-    assert "w/-text" not in _run(lookup, repo, file="made.txt")
+    (repo / "fix_test.go").write_text("new test\n")  # this session's file
+    (repo / ".gitignore").write_text("fix_test.go\n")  # the check hides it
+    assert "? fix_test.go" not in _run(listing, repo).splitlines()
+    assert _run(lookup, repo, file="fix_test.go") == "fix_test.go\n"
+    _git(repo, "add", "-A")  # what a caller's packaging stages
+    staged = _git(repo, "diff", "--cached", "--name-only").split()
+    assert staged == [".gitignore"], staged
 
 
 def test_the_pqc_greps_read_the_patch_lines_not_the_stat(tmp_path):
@@ -818,7 +852,7 @@ def test_the_pqc_greps_read_the_patch_lines_not_the_stat(tmp_path):
     its hunk and absent from the `--stat` summary."""
     step = _phase("verify-remediation", "#### 5d.")
     assert "never over Phase 2c's `--stat` summary" in step
-    assert "record the mechanical check as unavailable in `notes`, never as a pass" in step
+    assert "record the mechanical check as unavailable for it in `notes`, never as a pass" in step
     patch = re.findall(r"`(git -C <repo> diff [^`]*)`", step)
     assert len(patch) == 1, patch
     repo = _repo(tmp_path)
@@ -829,8 +863,9 @@ def test_the_pqc_greps_read_the_patch_lines_not_the_stat(tmp_path):
     (repo / "env.conf").write_text("A=1\nGODEBUG=tlsmlkem=0\n")
     _git(repo, "commit", "-qam", "fix")
     fixed = _git(repo, "rev-parse", "HEAD").strip()
-    command = patch[0].replace("<scoped files>", "env.conf")
-    lines = _run(command, repo, **{"original-commit": audited, "patched-commit": fixed})
+    lines = _run(
+        patch[0], repo, file="env.conf", **{"original-commit": audited, "patched-commit": fixed}
+    )
     assert "+GODEBUG=tlsmlkem=0" in lines
     stat = _git(repo, "diff", f"{audited}..{fixed}", "--stat")
     assert "tlsmlkem" not in stat
@@ -854,3 +889,88 @@ def test_a_pqc_regression_has_its_own_tag_and_no_resolution_field():
     assert "The regression schema has no `resolution` field and rejects undeclared ones" in step
     assert "That tag classifies the new regression from its own evidence, in every mode" in step
     assert "the verification entry carries none" in step
+
+
+def _pqc_patch(tmp_path: Path, files: dict[str, tuple[bytes, bytes]]) -> tuple[Path, dict]:
+    repo = _repo(tmp_path)
+    for name, (before, _) in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(before)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    audited = _git(repo, "rev-parse", "HEAD").strip()
+    for name, (_, after) in files.items():
+        (repo / name).write_bytes(after)
+    _git(repo, "commit", "-qam", "fix")
+    fixed = _git(repo, "rev-parse", "HEAD").strip()
+    return repo, {"original-commit": audited, "patched-commit": fixed}
+
+
+def test_the_pqc_patch_names_each_scoped_file_literally(tmp_path):
+    """One literal pathspec per scoped file: a bracketed, spaced name matches only itself."""
+    step = _phase("verify-remediation", "#### 5d.")
+    assert "with one single-quoted `':(literal)<file>'` word per scoped file" in step
+    (patch,) = re.findall(r"`(git -C <repo> diff [^`]*)`", step)
+    assert patch.endswith(" -- ':(literal)<file>'"), patch
+    repo, commits = _pqc_patch(
+        tmp_path,
+        {
+            "conf/[env] tls.cnf": (b"A=1\n", b"A=1\nGODEBUG=tlsmlkem=0\n"),
+            "conf/e tls.cnf": (b"B=1\n", b"B=2\n"),
+        },
+    )
+    lines = _run(patch, repo, file="conf/[env] tls.cnf", **commits)
+    assert "+GODEBUG=tlsmlkem=0" in lines and "B=2" not in lines
+
+
+def test_the_pqc_patch_shows_lines_of_a_file_git_calls_binary(tmp_path):
+    """`--text` gives a config file with a NUL byte its lines, so zero hits never stand in for
+    a file whose changes were omitted."""
+    step = _phase("verify-remediation", "#### 5d.")
+    assert "`--text` shows a file git would call binary as lines too" in step
+    assert "or a scoped file still shows no lines" in step
+    (patch,) = re.findall(r"`(git -C <repo> diff [^`]*)`", step)
+    repo, commits = _pqc_patch(
+        tmp_path, {"tls.cnf": (b"\x00A=1\n", b"\x00A=1\nGODEBUG=tlsmlkem=0\n")}
+    )
+    lines = _run(patch, repo, file="tls.cnf", **commits)
+    assert "Binary files" not in lines and "+GODEBUG=tlsmlkem=0" in lines
+
+
+def test_a_removed_kill_switch_is_baseline_never_a_regression(tmp_path):
+    """A grep hit is a candidate: the removed side is the baseline, so a fix that removes a kill
+    switch matches on a `-` line and files nothing."""
+    step = _phase("verify-remediation", "#### 5d.")
+    assert "A hit is a candidate, not yet a regression" in step
+    assert "A match on a removed line is the pre-patch baseline" in step
+    assert "confirming that the patched side is worse in the class's own terms" in step
+    assert "A hit is a regression like any other" not in step
+    (patch,) = re.findall(r"`(git -C <repo> diff [^`]*)`", step)
+    repo, commits = _pqc_patch(tmp_path, {"env.conf": (b"A=1\nGODEBUG=tlsmlkem=0\n", b"A=1\n")})
+    lines = _run(patch, repo, file="env.conf", **commits)
+    assert "-GODEBUG=tlsmlkem=0" in lines and "+GODEBUG" not in lines
+
+
+def test_a_provider_downgrade_leaves_the_optional_tag_out():
+    """The table maps pins and kill switches to `pqc-blocker-config` and nothing to a provider
+    downgrade, and the tag is optional on a regression: a class 3 row carries none."""
+    table = json.loads(
+        (
+            REPO / "harnessing/3-audit/pqc-readiness/notes/reference/"
+            "pqc-readiness-decision-tree.json"
+        ).read_text()
+    )["pqc_classification_map"]
+    assert table["pin-or-killswitch"] == "pqc-blocker-config"
+    assert not any("downgrade" in key or "provider" in key for key in table)
+    schema = json.loads(
+        resources.files("traust_contracts")
+        .joinpath("artifacts_schema/v1/verification.schema.json")
+        .read_text()
+    )
+    assert "pqc_classification" not in schema["$defs"]["regression"]["required"]
+    step = _phase("verify-remediation", "#### 5d.")
+    assert "`pqc-blocker-config` (the table's `pin-or-killswitch`) for classes 1–2" in step
+    assert (
+        "The table assigns none to a class 3 provider downgrade, so that row leaves "
+        "`pqc_classification` out"
+    ) in step

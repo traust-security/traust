@@ -837,14 +837,23 @@ touches crypto configuration, run three mechanical greps before the manual
 pass. Run them over the added and removed lines of the full patch for the
 5a scope, never over Phase 2c's `--stat` summary, which names files and
 counts but no lines:
-`git -C <repo> diff --no-ext-diff --no-textconv <original-commit>..<patched-commit> -- <scoped files>`
-(in prepared-input mode, `<original-commit>` is `subject.sha` and
-`<patched-commit>` is `work_item.fix_commit`). When that patch can't be
-produced, record the mechanical check as unavailable in `notes`, never as a
-pass. In prepared-input mode the input carries no `pqc_classification` (an
+`git -C <repo> diff --no-ext-diff --no-textconv --text <original-commit>..<patched-commit> -- ':(literal)<file>'`,
+with one single-quoted `':(literal)<file>'` word per scoped file and each
+`'` in a path written as `'\''`, so a path such as `conf/[env] tls.cnf`
+matches only itself. `<repo>` is the checked-out repository, `--repo` in
+prepared-input mode, where `<original-commit>` is `subject.sha` and
+`<patched-commit>` is `work_item.fix_commit`. `--text` shows a file git
+would call binary as lines too. When that patch can't be produced, or a
+scoped file still shows no lines, record the mechanical check as
+unavailable for it in `notes`, never as a pass. In prepared-input mode the input carries no `pqc_classification` (an
 item's labels are only `category` and `owasp-llm`), so run the three greps
 on every prepared diff and say in `notes` that the original
-classification is unavailable. Each grep is a table-anchored regression class from
+classification is unavailable. A hit is a candidate, not yet a regression.
+A match on a removed line is the pre-patch baseline: a patch that removes a
+kill switch or widens a pin improves the configuration. File a regression
+only after comparing the configuration before and after the patch and
+confirming that the patched side is worse in the class's own terms. Each
+grep is a table-anchored regression class from
 [`../../pqc-readiness/notes/reference/pqc-readiness-decision-tree.json`](../../3-audit/pqc-readiness/notes/reference/pqc-readiness-decision-tree.json):
 
 1. **Kill-switch reintroduction** — `GODEBUG=` values containing
@@ -859,12 +868,15 @@ classification is unavailable. Each grep is a table-anchored regression class fr
    base image moved to an older OpenSSL line (UBI10→UBI9/8, or
    rpms.lock.yaml NEVRA regression on openssl-libs), JDK dropped below 24.
 
-A hit is a regression like any other: file it as a `REG-*` regression with
-5c's structure. The regression schema has no `resolution` field and rejects
+A confirmed regression is like any other: file it as a `REG-*` regression
+with 5c's structure. The regression schema has no `resolution` field and rejects
 undeclared ones; `regression_introduced` is a ledger disposition, never a
 field you write on the row. Give the regression its own
-`pqc_classification`, taken from the hit's class in the table
-(`pqc-blocker-config` for classes 1–2), and its `remediation_effort`, and
+`pqc_classification` where the table assigns one from the hit's evidence:
+`pqc-blocker-config` (the table's `pin-or-killswitch`) for classes 1–2.
+The table assigns none to a class 3 provider downgrade, so that row leaves
+`pqc_classification` out; it is optional, and a guessed value would be
+invented. Give it its `remediation_effort` too, and
 set severity per CVSS as usual (these are typically informational/hardening
 unless they also break something classical). That tag classifies the new
 regression from its own evidence, in every mode. If the original finding
