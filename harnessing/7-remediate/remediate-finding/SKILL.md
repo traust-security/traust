@@ -131,7 +131,11 @@ with `/verify-remediation`'s prepared-input mode. This mode adds:
 
 Before reading source, confirm `git -C <repo> rev-parse HEAD` equals
 `subject.sha`, and stop with an input error when it doesn't. Never
-substitute another ref.
+substitute another ref. Stop with an input error too when
+`git -C <repo> rev-parse --show-object-format` prints anything but `sha1`:
+the report's `metadata.audited_commit` and `fork.base_commit`, and the
+caller's fix commit, are 40-character SHA-1 ids, so a `sha256` checkout's
+report can't validate.
 
 **No Core access, commits or pushes in prepared-input mode.** Skip Phase 1
 (the caller staged the checkout and resolved the fork), Phase 4d and
@@ -169,24 +173,53 @@ Phases 2, 3 and 4 run as written, with these differences:
 - **Phase 2 is per item.** An item already fixed at `subject.sha` is left out
   of the patch and named in `notes`. The report is `abandoned` only when every
   item in scope is already fixed.
-- **Phase 4's checks may write files too.** Immediately before them, keep
-  the content and the mode (`ls -l <file>`: executable or not, file or
-  symlink) of every file the pre-session record lists and of every file
-  you edited. After them, list the worktree again and read each kept file
-  back. A file the checks changed or created is one that neither the
-  pre-session record nor your edits account for, or a kept file whose
-  content or mode now differs from what you kept: a check can rewrite a
-  file an earlier finding left changed, or flip only its executable bit,
-  and its status line looks the same. The caller commits the mode too, and
-  the per-file review diff shows it (`old mode` / `new mode`). The
-  caller packages it all the same, so treat it like your own edits, in the
-  review and in `files_changed`, and name it in `notes`. A pre-session file
-  whose content and mode are unchanged stays out of scope.
+- **Phase 4's checks may write files too, so keep the state they start
+  from, read through git.** Immediately before them, keep the state of
+  every file the pre-session record lists and of every file you edited:
+  - the worktree listing
+    `git -C <repo> status --porcelain=v2 --untracked-files=all --no-renames`.
+    Its entry for a changed tracked file carries the file's mode in
+    `HEAD`, in the index and in the worktree: `100644` a file, `100755` an
+    executable, `120000` a symlink. An untracked file's entry (`? <path>`)
+    carries none;
+  - for each such tracked file, its per-file review diff (Phase 5b's
+    command). It holds the content, the mode (`old mode` / `new mode`) and
+    a symlink's target text;
+  - for each such untracked file, its content as you read or wrote it.
+
+  Read a tracked file's state only through git, never with `ls` (the
+  caller's command door may run nothing but its git wrapper) or a file
+  read. Git reads a symlink's target text, never the file it points to,
+  and treats a path under a directory a symlink replaced as gone, so these
+  reads never leave the checkout. After the checks, take the listing and
+  the diffs again. A file the checks changed or created is any of these:
+  - an entry the new listing has that neither the pre-session record nor
+    your edits account for;
+  - a kept tracked file whose listing entry or review diff differs from
+    what you kept, an empty diff included. A check can rewrite a file an
+    earlier finding left changed, flip only its executable bit, retarget a
+    symlink to identical bytes, or put the file back as it is at
+    `subject.sha`, and its status line can look the same;
+  - a kept untracked file whose content differs. Read it back with the
+    file tools only while the new listing still lists that path itself.
+    A path under a directory a symlink replaced isn't listed, and the
+    directory is, as a new entry. Git shows no mode for an untracked path.
+    This session's file tools write only regular files, and the caller
+    packages an untracked path only as a regular, non-executable file
+    ([prepared-input.md](../../../docs/prepared-input.md), the caller's
+    contract), so its content is all there is to compare.
+
+  The caller packages it all the same, so treat it like your own edits,
+  in the review and in `files_changed`, and name it in `notes`. A
+  pre-session file whose kept state is unchanged stays out of scope.
 - **Phase 5b reviews exactly what the caller will package from this
   session:** `git -C <repo> diff --no-ext-diff --no-textconv HEAD --
   ':(literal)<file>'` for each tracked file edited (staged changes
   included), the full content of each file created, and each declared
-  removal's path. A REJECT blocks the caller's packaging as it blocks the
+  removal's path. For a tracked file the worktree already changed before
+  the session, the reviewer also gets the diff you kept before the checks:
+  the caller packages the change from that state, and a return to
+  `subject.sha` (an empty diff now) shows only beside it. A REJECT blocks the caller's packaging as it blocks the
   push: write `summary.ready_for_review: false`, and record REJECT and the
   reason in `notes`. The caller then packages nothing from this session,
   the files it created included, and returns its checkout to the state
@@ -227,17 +260,17 @@ the input:
   of the deletion against the audited tree, which changes nothing on disk:
   `git -C <repo> diff --no-ext-diff --no-textconv --numstat <subject.sha>
   <empty-tree> -- ':(literal)<file>'`. `<empty-tree>` is git's empty tree
-  in the checkout's object format (`git -C <repo> rev-parse
-  --show-object-format`): `4b825dc642cb6eb9a060e54bf8d69288fbee4904` for
-  `sha1`,
-  `6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321` for
-  `sha256`. A text file counts its deletions
+  in the checkout's object format, which is `sha1` (see above):
+  `4b825dc642cb6eb9a060e54bf8d69288fbee4904`. A text file counts its deletions
   there, with no additions. A row git counts as binary (`-` for both
   numbers, here or in any numstat above) keeps its `files_changed` entry
   but leaves out `additions` and `deletions`, and adds no lines to
   `diffstat`: a binary blob's newline bytes are not lines. A file the
   worktree already changed before the session counts its earlier change
-  too: name it in `notes`. `diffstat` totals those rows. On the
+  too: name it in `notes`. A kept file a check put back as it is at
+  `subject.sha` has no numstat row: keep its `files_changed` entry with
+  `additions` and `deletions` of 0, and name the reversal in `notes`.
+  `diffstat` totals those rows. On the
   `abandoned` path, use `assemble`'s row: `{"path": "(no changes)",
   "change_type": "modified", "additions": 0, "deletions": 0}`, with a
   diffstat of 1 file. Leave out `diff_path` and `diff_sha256`: the caller

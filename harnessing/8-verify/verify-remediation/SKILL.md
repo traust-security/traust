@@ -124,7 +124,10 @@ doesn't state. Never invent them.
 Before reading source, confirm `git -C <repo> rev-parse HEAD` equals
 `work_item.fix_commit`. Stop with an input error when the fix commit is
 absent or differs, or when `subject.sha` is not a commit in the checkout.
-Never substitute another ref. A missing occurrence, or an `unrated`
+Never substitute another ref. Stop with an input error too when
+`git -C <repo> rev-parse --show-object-format` prints anything but `sha1`:
+the verification report's commit fields are 40-character SHA-1 ids, so a
+`sha256` checkout's report can't validate. A missing occurrence, or an `unrated`
 occurrence severity, is a missing prerequisite to report: the verification
 schema has no level for it, and a default level would be invented.
 
@@ -743,11 +746,15 @@ Every verdict **must** include:
 Beyond verifying each original finding, scan the diff for **new
 vulnerabilities introduced by the patch**.
 
-**Start with the 4-pre differential when there is one.** Where 4-pre
-recorded it as unavailable (a prepared-input item with only a scanner
-rule), there are no facts to compare: say in `notes` that the regression
-review had no mechanical pass, never read the missing facts as a clean
-scan, and go straight to the manual diff review below. Otherwise, any fact in the patched-checkout
+**Start with the 4-pre differential when there is one.** There is one
+only when 4-pre re-ran a scanner on the patched checkout and has the
+original audit's facts to compare it with. Prepared-input mode never has
+one: it has no audit report, so it has no original facts, whether or not
+an item carries a scanner rule. Without a differential, say in `notes`
+that the regression review had no scanner differential, and name the
+mechanical checks that did run, such as 5d's greps when their trigger
+applies. Never read the missing facts as a clean scan, and go straight to
+the manual diff review below. With a differential, any fact in the patched-checkout
 re-scan that has no counterpart in the original audit's facts — and whose
 `file` is in the Phase 2c diff scope — is a mechanical regression
 candidate (a new wildcard RBAC rule, a new `InsecureSkipVerify`, a new

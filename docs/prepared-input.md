@@ -111,7 +111,7 @@ substituting a ref.
 ## The caller's contract
 
 A caller that runs a skill in its prepared-input mode on a checkout it
-packages afterwards (SCI's worker is one) owes the skill two things:
+packages afterwards (SCI's worker is one) owes the skill three things:
 
 1. **It packages only a ready report.** `/remediate-finding` writes
    `summary.ready_for_review` on every report: `true` only when the checks
@@ -120,7 +120,11 @@ packages afterwards (SCI's worker is one) owes the skill two things:
    is `false` or absent (a rejected or failed patch, or no report), the
    caller records the result, pushes nothing, and returns its checkout to
    the state before the session, so a later session never inherits the
-   unready patch. Fail closed.
+   unready patch. Fail closed: when it can't restore the checkout, it runs
+   no later session on it. With no report at all, it still records a
+   `checks_failed` result, built only from facts it attests itself (the
+   input's items and its fork without a fix commit), so Core gets an
+   outcome for every finding.
 2. **Its git wrapper disables the target's filters, drivers and
    attributes.** Target code, such as the repository's own tests run as
    checks, can write the checkout's `.git/config` and
@@ -132,3 +136,12 @@ packages afterwards (SCI's worker is one) owes the skill two things:
    diff drivers the skill already disables with `--no-ext-diff
    --no-textconv`, and the hooks and fsmonitor any wrapper pins off. On SCI's
    worker it is `harness-git`.
+3. **It packages only what the review could see.** Git's read-only
+   commands show no mode for an untracked path, and the skill's file tools
+   write only regular files. So the caller packages an untracked path only
+   as a regular, non-executable file. A session that leaves an untracked
+   symlink, executable or other non-regular file is handled like an unready
+   report: recorded, nothing pushed, the checkout restored. A declared
+   removal names its file by its raw name, decoded from git's C-quoting, and
+   the caller matches that name on its bytes against the tracked files at
+   the audited commit. It never matches git's quoted form.

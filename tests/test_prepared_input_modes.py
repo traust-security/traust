@@ -281,9 +281,11 @@ def test_a_check_that_rewrites_an_already_changed_file_is_reviewed():
     """A file an earlier finding left dirty keeps its status line when a check rewrites it:
     only its content tells, so the mode keeps the content before the checks and compares."""
     section = _flat(_section("remediate-finding"))
-    assert "Immediately before them, keep the content and the mode" in section
-    assert "of every file the pre-session record lists and of every file you edited" in section
-    assert "a check can rewrite a file an earlier finding left changed" in section
+    assert "Immediately before them, keep the state of every file the pre-session record" in (
+        section
+    )
+    assert "lists and of every file you edited" in section
+    assert "A check can rewrite a file an earlier finding left changed" in section
 
 
 def test_a_per_file_pathspec_survives_quotes_and_brackets(tmp_path):
@@ -315,18 +317,18 @@ def test_a_per_file_pathspec_survives_quotes_and_brackets(tmp_path):
     assert ' M "say \\"hi\\".txt"' in status
 
 
-@pytest.mark.parametrize("object_format", ["sha1", "sha256"])
-def test_a_declared_removal_counts_lines_as_git_does(tmp_path, object_format):
+def test_a_declared_removal_counts_lines_as_git_does(tmp_path):
     """A declared removal's row comes from git's diff of the audited tree against the empty
-    tree of the checkout's object format: a text file's deletions, and no counts at all for a
-    binary with newline bytes."""
+    tree of the checkout's object format (`sha1`, the only one the report can carry): a text
+    file's deletions, and no counts at all for a binary with newline bytes."""
+    object_format = "sha1"
     section = _flat(_section("remediate-finding"))
     removal = _command(
         section, "git -C <repo> diff --no-ext-diff --no-textconv --numstat <subject.sha>"
     )
     assert "<empty-tree>" in removal
-    trees = dict(re.findall(r"`([0-9a-f]{40}|[0-9a-f]{64})` for `(sha1|sha256)`", section))
-    trees = {fmt: tree for tree, fmt in trees.items()}
+    assert "which is `sha1` (see above): `4b825dc642cb6eb9a060e54bf8d69288fbee4904`" in section
+    trees = {"sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"}
     assert "keeps its `files_changed` entry but leaves out `additions` and `deletions`" in section
     assert "adds no lines to `diffstat`" in section
     repo = tmp_path / "repo"
@@ -379,9 +381,10 @@ def test_a_check_that_only_flips_the_executable_bit_is_reviewed(tmp_path):
     """The kept state is content and mode: a check can flip only the executable bit of an
     already-changed file, which the caller commits, and the review diff shows it."""
     section = _flat(_section("remediate-finding"))
-    assert "keep the content and the mode" in section
-    assert "a kept file whose content or mode now differs from what you kept" in section
-    assert "A pre-session file whose content and mode are unchanged stays out of scope" in section
+    assert "a kept tracked file whose listing entry or review diff differs from what you kept" in (
+        section
+    )
+    assert "A pre-session file whose kept state is unchanged stays out of scope" in section
     repo = _repo(tmp_path)
     (repo / "run.sh").write_text("echo audited\n")
     _git(repo, "add", ".")
@@ -434,7 +437,7 @@ def test_a_rule_only_scanner_item_records_its_differential_as_unavailable():
         _skill("verify-remediation").split("### Phase 5 — Check for Regressions", 1)[1]
     )
     assert "**Start with the 4-pre differential when there is one.**" in regressions
-    assert "never read the missing facts as a clean scan" in regressions
+    assert "Never read the missing facts as a clean scan" in regressions
     evidence = _phase("verify-remediation", "#### 4d.")
     assert "states its differential as unavailable (not executed)" in evidence
 
@@ -445,3 +448,168 @@ def test_framework_checks_apply_only_to_criteria_the_item_names():
     assert "apply the CWE-level check" in step
     assert "the prepared input carries no benchmark reference" in step
     assert "Never infer a benchmark item the input doesn't name" in step
+
+
+def _kept_state(section: str, repo: Path, file: str) -> tuple[str, str]:
+    """The Phase 4 kept state of one tracked file: its listing entry and its review diff."""
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
+    review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
+    entries = [e for e in _run(listing, repo).splitlines() if e.split(" ")[-1] == file]
+    return "\n".join(entries), _run(review, repo, file=file)
+
+
+def test_the_kept_state_is_read_through_git_never_ls(tmp_path):
+    """The gateway lane runs no command but its wrappers, so the mode snapshot is git's own
+    listing: it carries each changed tracked file's worktree mode, for a literal name too."""
+    section = _flat(_section("remediate-finding"))
+    assert "ls -l" not in section
+    assert "never with `ls` (the caller's command door may run nothing but its git wrapper)" in (
+        section
+    )
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
+    assert listing.endswith("--untracked-files=all --no-renames"), listing
+    repo = _repo(tmp_path)
+    (repo / "-n run.sh").write_text("echo audited\n")
+    (repo / "notes.txt").write_text("notes\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "-n run.sh").chmod(0o755)
+    (repo / "notes.txt").unlink()
+    (repo / "notes.txt").symlink_to("-n run.sh")
+    (repo / "made.txt").write_text("new\n")
+    entries = _run(listing, repo).splitlines()
+    assert any(e.startswith("1 .M ") and " 100644 100644 100755 " in e for e in entries), entries
+    assert any(e.startswith("1 .T ") and " 100644 100644 120000 " in e for e in entries), entries
+    assert "? made.txt" in entries
+
+
+def test_a_check_that_puts_a_mode_only_change_back_is_reviewed(tmp_path):
+    """An earlier finding flips only an executable bit; a check puts it back. The HEAD diff is
+    now empty, but the kept state differs, the reviewer gets the kept diff, and the report keeps
+    a zero-count row for it."""
+    section = _flat(_section("remediate-finding"))
+    assert "an empty diff included" in section
+    assert "put the file back as it is at `subject.sha`" in section
+    assert "the reviewer also gets the diff you kept before the checks" in section
+    assert (
+        "keep its `files_changed` entry with `additions` and `deletions` of 0, and name the "
+        "reversal in `notes`"
+    ) in section
+    repo = _repo(tmp_path)
+    (repo / "run.sh").write_text("echo audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "run.sh").chmod(0o755)  # the earlier finding's whole change
+    kept = _kept_state(section, repo, "run.sh")
+    assert "new mode 100755" in kept[1]
+    (repo / "run.sh").chmod(0o644)  # a check restores the audited mode
+    after = _kept_state(section, repo, "run.sh")
+    assert after == ("", "") and after != kept
+
+
+def test_a_retargeted_symlink_is_reviewed(tmp_path):
+    """A check retargets an already-changed symlink to a file with the same bytes: the status
+    line and the bytes behind the link stay the same, and the review diff's target text tells."""
+    section = _flat(_section("remediate-finding"))
+    assert "retarget a symlink to identical bytes" in section
+    repo = _repo(tmp_path)
+    for name in ("a", "b", "c"):
+        (repo / name).write_text("a\n" if name == "a" else "same\n")
+    (repo / "link").symlink_to("a")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "link").unlink()
+    (repo / "link").symlink_to("b")  # the earlier finding
+    kept = _kept_state(section, repo, "link")
+    (repo / "link").unlink()
+    (repo / "link").symlink_to("c")  # the check
+    after = _kept_state(section, repo, "link")
+    assert (repo / "link").read_text() == "same\n"
+    assert kept[0] == after[0]  # the listing entry alone can't tell
+    assert kept[1] != after[1] and "+c" in after[1]
+
+
+def test_kept_reads_never_leave_the_checkout(tmp_path):
+    """A check replaces a kept file, or a kept file's directory, with a symlink out of the
+    checkout: git's reads give the link text or a removal, never the outside bytes."""
+    section = _flat(_section("remediate-finding"))
+    assert "Read a tracked file's state only through git" in section
+    assert "these reads never leave the checkout" in section
+    assert "Read it back with the file tools only while the new listing still lists that path" in (
+        section
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "z.txt").write_text("OUTSIDE-MARKER\n")
+    (outside / "k.txt").write_text("OUTSIDE-MARKER\n")
+    repo = _repo(tmp_path)
+    (repo / "d").mkdir()
+    (repo / "d" / "z.txt").write_text("kept\n")
+    (repo / "k.txt").write_text("kept\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "d" / "z.txt").write_text("earlier finding\n")
+    (repo / "k.txt").write_text("earlier finding\n")
+    (repo / "d" / "z.txt").unlink()
+    (repo / "d").rmdir()
+    (repo / "d").symlink_to(outside)
+    (repo / "k.txt").unlink()
+    (repo / "k.txt").symlink_to(outside / "k.txt")
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
+    for name in ("d/z.txt", "k.txt"):
+        entry, diff = _kept_state(section, repo, name)
+        assert "OUTSIDE-MARKER" not in entry + diff, (entry, diff)
+    assert "deleted file mode" in _kept_state(section, repo, "d/z.txt")[1]
+    assert "new mode 120000" in _kept_state(section, repo, "k.txt")[1] or (
+        "new file mode 120000" in _kept_state(section, repo, "k.txt")[1]
+    )
+    assert "? d" in _run(listing, repo).splitlines()
+
+
+@pytest.mark.parametrize("name", ["remediate-finding", "verify-remediation"])
+def test_a_sha256_checkout_stops_before_its_report_cannot_validate(tmp_path, name):
+    """The reports carry 40-character SHA-1 commit ids, so a SHA-256 checkout is an input
+    error, not a report that fails validation."""
+    remediation = json.loads(
+        resources.files("traust_contracts")
+        .joinpath("artifacts_schema/v1/remediation.schema.json")
+        .read_text()
+    )
+    pattern = remediation["$defs"]["fork"]["properties"]["base_commit"]["pattern"]
+    assert re.fullmatch(pattern, "a" * 40) and not re.fullmatch(pattern, "a" * 64)
+    section = _flat(_section(name))
+    probe = "`git -C <repo> rev-parse --show-object-format` prints anything but `sha1`"
+    assert f"Stop with an input error too when {probe}" in section
+    repo = tmp_path / "repo"
+    subprocess.run(
+        ["git", "init", "-q", "--object-format=sha256", str(repo)], check=True, env=_GIT_ENV
+    )
+    assert _run("git -C <repo> rev-parse --show-object-format", repo).strip() == "sha256"
+
+
+def test_the_caller_restores_records_and_packages_only_what_the_review_saw():
+    """The caller's contract covers a failed restore, a missing report, an untracked path's mode
+    and a declared removal's raw name."""
+    contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
+    assert "owes the skill three things" in _flat(SHARED.read_text(encoding="utf-8"))
+    assert "when it can't restore the checkout, it runs no later session on it" in contract
+    assert "With no report at all, it still records a `checks_failed` result" in contract
+    assert "built only from facts it attests itself" in contract
+    assert "**It packages only what the review could see.**" in contract
+    assert "packages an untracked path only as a regular, non-executable file" in contract
+    assert "symlink, executable or other non-regular file is handled like an unready" in contract
+    assert "matches that name on its bytes" in contract
+    assert "It never matches git's quoted form" in contract
+
+
+def test_a_regression_review_without_a_differential_never_compares_missing_facts():
+    """Prepared-input mode never has a scanner differential, whatever its items carry, and the
+    note names the mechanical checks that did run (5d's greps) rather than denying them."""
+    regressions = _flat(
+        _skill("verify-remediation").split("### Phase 5 — Check for Regressions", 1)[1]
+    )
+    assert "Prepared-input mode never has one" in regressions
+    assert "whether or not an item carries a scanner rule" in regressions
+    assert "name the mechanical checks that did run, such as 5d's greps" in regressions
+    assert "With a differential, any fact in the patched-checkout re-scan" in regressions
+    assert "had no mechanical pass" not in regressions
