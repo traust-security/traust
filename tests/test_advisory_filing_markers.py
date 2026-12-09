@@ -1335,3 +1335,53 @@ def test_package_only_and_gap_identities_key_on_the_resolved_fork() -> None:
     impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
     assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in impact
     assert "A fork is never `not_imported`" in impact
+
+
+# --- Qodo round at 4284a3a9 -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [None, "version: 1\nroles: not-a-mapping\n"],
+    ids=["fresh-home", "malformed-model-registry"],
+)
+def test_the_offline_fork_lag_door_needs_no_deployment_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: str | None
+) -> None:
+    # qodo-for-traust-sci 5999e623 "Worker fork checks still need config": a worker whose runtime
+    # predates `adapters fork-check` stages through `fork_lag([checkout, "--offline"])`, in
+    # process, and that booted the deployment context: a malformed model registry stopped it
+    # (exit 2, no staged answer), and a fresh home grew a local store. Offline, fork-lag now runs
+    # the same context-free stage 1 as fork-check, so either door the worker calls answers
+    import json
+
+    from traust.cli import code_facts
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("TRAUST_HOME", raising=False)
+    config = tmp_path / "config"
+    config.mkdir()
+    if registry is not None:
+        (config / "model-registry.yaml").write_text(registry)
+    monkeypatch.setenv("TRAUST_CONFIG_HOME", str(config))
+    fork = _go_checkout(
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
+    )
+    before = _tree_digest(tmp_path)
+    assert code_facts.fork_lag([str(fork), "--offline"]) == 0
+    assert _tree_digest(tmp_path) == before
+    assert not (home / ".traust").exists()
+    # the in-process caller gets the same document fork-check prints
+    out = tmp_path / "out" / "fork-lag.json"
+    assert code_facts.fork_lag([str(fork), "--offline", "--out", str(out)]) == 0
+    doc = json.loads(out.read_text())
+    assert doc == code_facts._fork_check_doc(fork)
+    assert doc["network"] == "skipped"
+    assert [(u["package"], u["ecosystem"]) for u in doc["upstreams"]] == [
+        ("example.org/upstreamorg/widget", "go")
+    ]

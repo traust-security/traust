@@ -197,6 +197,11 @@ def fork_lag_dependencies(fork: ForkLagFact) -> list[dict[str, Any]]:
 
 
 def _fork_lag_doc(config_home: Path | None, checkout: Path, *, offline: bool) -> dict:
+    if offline:
+        # stage 1 reads nothing but the checkout, so it loads no deployment context: a worker
+        # whose runtime predates `fork-check` stages through `fork-lag --offline`, and a broken
+        # model registry or a fresh home must not stop it (qodo-for-traust-sci 5999e623)
+        return _fork_check_doc(checkout)
     core = load(config_home)
     # advisories come from the registry's osv source. NEED(core: feeds registered lazily)
     core.register_feeds()
@@ -208,7 +213,11 @@ def _fork_lag_doc(config_home: Path | None, checkout: Path, *, offline: bool) ->
 
 def fork_lag(argv: list[str] | None = None) -> int:
     ap = _parser("fork-lag", "A checkout's fork signals and its upstreams' in-range advisories.")
-    ap.add_argument("--offline", action="store_true", help="fork detection only, no advisory read")
+    ap.add_argument(
+        "--offline",
+        action="store_true",
+        help="fork detection only, no advisory read; loads no deployment config",
+    )
     args = ap.parse_args(argv)
     return run(
         lambda: _emit(
@@ -218,7 +227,7 @@ def fork_lag(argv: list[str] | None = None) -> int:
 
 
 def _fork_check_doc(checkout: Path) -> dict:
-    """Stage 1 of the fork detector alone: the same document as ``fork-lag --offline``, through
+    """Stage 1 of the fork detector alone (``fork-check``, and ``fork-lag --offline``), through
     Core's code-facts service on a bare Context, not the deployment's. It reads no config home,
     model registry or feed, and its store is an in-memory database that is never bootstrapped,
     so nothing is written (no local store) and no deployment setting can stop it. Offline, the
