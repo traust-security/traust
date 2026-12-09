@@ -149,6 +149,10 @@ packages afterwards (SCI's worker is one) owes the skill four things:
    skill reads an untracked file back with the session's file tools after
    the checks, and a check can replace that file with a symlink. Git can't
    show that, so the caller confines the file tools' reads to the checkout,
-   the inputs and output directory it staged and the skill's own files,
-   resolving every symlink before the check. A read whose resolved target
-   is anywhere else is refused.
+   the inputs and output directory it staged and the skill's own files.
+   The confinement holds at the open itself: a confined open that resolves
+   every path component, symlinks included, inside the allowed roots, or an
+   equivalent sandbox. A check of the path followed by a separate open
+   isn't enough, because a process a check left running can swap a
+   component in between. A read whose target is anywhere else is refused,
+   and a caller that can't confine the open runs no prepared-input session.

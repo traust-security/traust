@@ -450,11 +450,35 @@ def test_framework_checks_apply_only_to_criteria_the_item_names():
     assert "Never infer a benchmark item the input doesn't name" in step
 
 
+def _v2_path(entry: str) -> str:
+    """The whole path of one `status --porcelain=v2 --no-renames` record, C-quoting decoded."""
+    fields = {"1": 8, "u": 10, "?": 1, "!": 1}[entry[0]]
+    path = entry.split(" ", fields)[fields]
+    if path.startswith('"'):
+        raw = path[1:-1].encode("latin-1").decode("unicode_escape").encode("latin-1")
+        path = raw.decode("utf-8")
+    return path
+
+
+def test_the_v2_path_parser_keeps_spaces_and_decodes_quotes(tmp_path):
+    repo = _repo(tmp_path)
+    names = ["run me.sh", 'say "hi".txt', "caf\u00e9.go"]
+    for name in names:
+        (repo / name).write_text("x\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    for name in names:
+        (repo / name).write_text("y\n")
+    (repo / "new file.txt").write_text("n\n")
+    listing = _git(repo, "status", "--porcelain=v2", "--untracked-files=all", "--no-renames")
+    assert sorted(_v2_path(e) for e in listing.splitlines()) == sorted([*names, "new file.txt"])
+
+
 def _kept_state(section: str, repo: Path, file: str) -> tuple[str, str]:
     """The Phase 4 kept state of one tracked file: its listing entry and its review diff."""
     listing = _command(section, "git -C <repo> status --porcelain=v2")
     review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
-    entries = [e for e in _run(listing, repo).splitlines() if e.split(" ")[-1] == file]
+    entries = [e for e in _run(listing, repo).splitlines() if _v2_path(e) == file]
     return "\n".join(entries), _run(review, repo, file=file)
 
 
@@ -496,14 +520,14 @@ def test_a_check_that_puts_a_mode_only_change_back_is_reviewed(tmp_path):
         "reversal in `notes`"
     ) in section
     repo = _repo(tmp_path)
-    (repo / "run.sh").write_text("echo audited\n")
+    (repo / "run me.sh").write_text("echo audited\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "audited")
-    (repo / "run.sh").chmod(0o755)  # the earlier finding's whole change
-    kept = _kept_state(section, repo, "run.sh")
-    assert "new mode 100755" in kept[1]
-    (repo / "run.sh").chmod(0o644)  # a check restores the audited mode
-    after = _kept_state(section, repo, "run.sh")
+    (repo / "run me.sh").chmod(0o755)  # the earlier finding's whole change
+    kept = _kept_state(section, repo, "run me.sh")
+    assert " 100644 100644 100755 " in kept[0] and "new mode 100755" in kept[1]
+    (repo / "run me.sh").chmod(0o644)  # a check restores the audited mode
+    after = _kept_state(section, repo, "run me.sh")
     assert after == ("", "") and after != kept
 
 
@@ -640,7 +664,8 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
     """An untracked file an earlier finding added has no deletion entry when a check removes
     it: it just leaves the listing, which the report can't carry, so the patch isn't ready."""
     section = _flat(_section("remediate-finding"))
-    assert "a kept untracked file the new listing no longer lists" in section
+    assert "a kept untracked file that neither the new listing nor" in section
+    assert "lists an untracked file whatever the ignore rules say" in section
     assert "The report can't carry that loss" in section
     assert (
         "Write `summary.ready_for_review: false` and name the file in `notes`, so the caller "
@@ -651,17 +676,81 @@ def test_a_check_that_removes_an_earlier_added_file_blocks_packaging(tmp_path):
     (repo / "app.go").write_text("audited\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "audited")
+    others = _command(section, "git -C <repo> ls-files --others --")
     (repo / "added.go").write_text("earlier finding\n")
     assert _run(listing, repo).splitlines() == ["? added.go"]
-    (repo / "added.go").unlink()  # the check
+    (repo / ".gitignore").write_text("added.go\n")  # a check only hides it
+    assert "? added.go" not in _run(listing, repo).splitlines()
+    assert _run(others, repo, file="added.go") == "added.go\n"  # still there: not a loss
+    (repo / ".gitignore").unlink()
+    (repo / "added.go").unlink()  # the check removes it
     assert _run(listing, repo) == ""
+    assert _run(others, repo, file="added.go") == ""
 
 
 def test_the_callers_file_tools_never_read_through_a_link_out_of_the_checkout():
     contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
     assert "**Its file tools never read through a link out of the checkout.**" in contract
-    assert "resolving every symlink before the check" in contract
+    assert "resolves every path component, symlinks included, inside the allowed roots" in contract
     section = _flat(_section("remediate-finding"))
     assert "confines the file tools' reads to its checkout, staged files and the skill's own" in (
         section
     )
+
+
+def test_an_edit_to_an_earlier_findings_untracked_file_is_reviewed(tmp_path):
+    """An earlier finding's new test stays untracked; a later session edits it. Its listing entry
+    can't tell, so the reviewer gets the content kept before the first edit beside the new one."""
+    section = _flat(_section("remediate-finding"))
+    assert (
+        "For an untracked file the worktree already had before the session (an earlier "
+        "finding's new test, say) that this session or a check changed, the reviewer gets the "
+        "content you kept before your first edit beside its current content"
+    ) in section
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
+    repo = _repo(tmp_path)
+    (repo / "app.go").write_text("audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "app_test.go").write_text("assert fixed\n")  # the earlier finding's test
+    before = _run(listing, repo)
+    (repo / "app_test.go").write_text("\n")  # a later edit drops the assertion
+    assert _run(listing, repo) == before == "? app_test.go\n"
+
+
+def test_a_binary_file_in_scope_is_never_ready(tmp_path):
+    """Git's review diff of a binary carries no content the reviewer can read, so a binary in
+    scope (other than a declared removal) leaves the report unready."""
+    section = _flat(_section("remediate-finding"))
+    assert (
+        "A file in scope whose diff git shows only as `Binary files ... differ`, other than a "
+        "declared removal, can't be reviewed: write `summary.ready_for_review: false`"
+    ) in section
+    review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
+    repo = _repo(tmp_path)
+    (repo / "blob.bin").write_bytes(b"\x00audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "blob.bin").write_bytes(b"\x00earlier finding\n")
+    diff = _run(review, repo, file="blob.bin")
+    assert "Binary files a/blob.bin and b/blob.bin differ" in diff
+    assert "earlier finding" not in diff
+
+
+def test_the_callers_confinement_holds_at_the_open():
+    contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
+    assert "The confinement holds at the open itself" in contract
+    assert "A check of the path followed by a separate open isn't enough" in contract
+    assert "a caller that can't confine the open runs no prepared-input session" in contract
+
+
+def test_prepared_verification_runs_the_pqc_greps_without_a_classification():
+    """Core's prepared finding carries only `category` and `owasp-llm` labels, so 5d can't key on
+    the audit's `pqc_classification`: it runs on every prepared diff and invents no tag."""
+    from traust_core.v1.services.findings import intake
+
+    assert (intake.CATEGORY, intake.OWASP_LLM) == ("category", "owasp-llm")
+    step = _phase("verify-remediation", "#### 5d.")
+    assert "In prepared-input mode the input carries no `pqc_classification`" in step
+    assert "run the three greps on every prepared diff" in step
+    assert "never invent or restate a tag the input doesn't carry" in step

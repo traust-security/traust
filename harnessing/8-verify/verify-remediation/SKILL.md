@@ -834,7 +834,11 @@ see [Validity authoring](../../../docs/report-structure.md#validity-authoring).
 
 When the original finding carries a `pqc_classification`, or the diff scope
 touches crypto configuration, run three mechanical greps over the Phase 2c
-diff before the manual pass — each is a table-anchored regression class from
+diff before the manual pass. In prepared-input mode the input carries no
+`pqc_classification` (an item's labels are only `category` and `owasp-llm`),
+so run the three greps on every prepared diff, say in `notes` that the
+original classification is unavailable, and never invent or restate a tag
+the input doesn't carry. Each grep is a table-anchored regression class from
 [`../../pqc-readiness/notes/reference/pqc-readiness-decision-tree.json`](../../3-audit/pqc-readiness/notes/reference/pqc-readiness-decision-tree.json):
 
 1. **Kill-switch reintroduction** — `GODEBUG=` values containing

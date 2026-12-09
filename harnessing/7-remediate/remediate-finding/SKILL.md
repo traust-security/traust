@@ -213,8 +213,12 @@ Phases 2, 3 and 4 run as written, with these differences:
     the skill's own files
     ([prepared-input.md](../../../docs/prepared-input.md), the caller's
     contract), so its content is all there is to compare;
-  - a kept untracked file the new listing no longer lists. The checks
-    removed it, or replaced its directory. The report can't carry that
+  - a kept untracked file that neither the new listing nor
+    `git -C <repo> ls-files --others -- ':(literal)<file>'` names. The
+    checks removed it, or replaced its directory. (That second command
+    lists an untracked file whatever the ignore rules say, so a file a
+    check only hid with an ignore rule is still there: compare its content
+    as above.) The report can't carry that
     loss: a `deleted` row declares untracking a file tracked at
     `subject.sha`, and this one isn't. Write
     `summary.ready_for_review: false` and name the file in `notes`, so the
@@ -231,7 +235,13 @@ Phases 2, 3 and 4 run as written, with these differences:
   the session, the reviewer also gets the diff you kept before your first
   edit: the caller packages the change from that state, and a return to
   `subject.sha` (an empty diff now), by your edit or by a check, shows
-  only beside it. A REJECT blocks the caller's packaging as it blocks the
+  only beside it. For an untracked file the worktree already had before
+  the session (an earlier finding's new test, say) that this session or a
+  check changed, the reviewer gets the content you kept before your first
+  edit beside its current content. A file in scope whose diff git shows
+  only as `Binary files ... differ`, other than a declared removal, can't
+  be reviewed: write `summary.ready_for_review: false` and name it in
+  `notes`. A REJECT blocks the caller's packaging as it blocks the
   push: write `summary.ready_for_review: false`, and record REJECT and the
   reason in `notes`. The caller then packages nothing from this session,
   the files it created included, and returns its checkout to the state
