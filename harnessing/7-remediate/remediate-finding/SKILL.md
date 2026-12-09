@@ -160,7 +160,9 @@ Phases 2, 3 and 4 run as written, with these differences:
   such an entry to its real name before using it.
 - **Scope is this session's edits.** Before the first edit, record which
   files the worktree already changes against `subject.sha`
-  (`git -C <repo> status --porcelain --untracked-files=all`): with
+  (`git -C <repo> status --porcelain --untracked-files=all --no-renames`;
+  `--no-renames` lists a staged rename as its deletion and its addition,
+  one path each, so each side is its own entry): with
   `--finding`, these are the caller's patches for earlier findings, and they
   aren't this report's. Keep the content of every file you read before
   editing it.
@@ -168,15 +170,18 @@ Phases 2, 3 and 4 run as written, with these differences:
   of the patch and named in `notes`. The report is `abandoned` only when every
   item in scope is already fixed.
 - **Phase 4's checks may write files too.** Immediately before them, keep
-  the content of every file the pre-session record lists and of every file
+  the content and the mode (`ls -l <file>`: executable or not, file or
+  symlink) of every file the pre-session record lists and of every file
   you edited. After them, list the worktree again and read each kept file
   back. A file the checks changed or created is one that neither the
   pre-session record nor your edits account for, or a kept file whose
-  content now differs from what you kept: a check can rewrite a file an
-  earlier finding left changed, and its status line looks the same. The
+  content or mode now differs from what you kept: a check can rewrite a
+  file an earlier finding left changed, or flip only its executable bit,
+  and its status line looks the same. The caller commits the mode too, and
+  the per-file review diff shows it (`old mode` / `new mode`). The
   caller packages it all the same, so treat it like your own edits, in the
   review and in `files_changed`, and name it in `notes`. A pre-session file
-  whose content is unchanged stays out of scope.
+  whose content and mode are unchanged stays out of scope.
 - **Phase 5b reviews exactly what the caller will package from this
   session:** `git -C <repo> diff --no-ext-diff --no-textconv HEAD --
   ':(literal)<file>'` for each tracked file edited (staged changes
@@ -221,8 +226,12 @@ the input:
   the worktree diff shows no row for it. Take its row from git's own count
   of the deletion against the audited tree, which changes nothing on disk:
   `git -C <repo> diff --no-ext-diff --no-textconv --numstat <subject.sha>
-  4b825dc642cb6eb9a060e54bf8d69288fbee4904 -- ':(literal)<file>'` (the
-  second commit-ish is git's empty tree). A text file counts its deletions
+  <empty-tree> -- ':(literal)<file>'`. `<empty-tree>` is git's empty tree
+  in the checkout's object format (`git -C <repo> rev-parse
+  --show-object-format`): `4b825dc642cb6eb9a060e54bf8d69288fbee4904` for
+  `sha1`,
+  `6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321` for
+  `sha256`. A text file counts its deletions
   there, with no additions. A row git counts as binary (`-` for both
   numbers, here or in any numstat above) keeps its `files_changed` entry
   but leaves out `additions` and `deletions`, and adds no lines to

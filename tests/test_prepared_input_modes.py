@@ -281,11 +281,9 @@ def test_a_check_that_rewrites_an_already_changed_file_is_reviewed():
     """A file an earlier finding left dirty keeps its status line when a check rewrites it:
     only its content tells, so the mode keeps the content before the checks and compares."""
     section = _flat(_section("remediate-finding"))
-    assert (
-        "Immediately before them, keep the content of every file the pre-session record lists"
-    ) in section
-    assert "a kept file whose content now differs from what you kept" in section
-    assert "A pre-session file whose content is unchanged stays out of scope" in section
+    assert "Immediately before them, keep the content and the mode" in section
+    assert "of every file the pre-session record lists and of every file you edited" in section
+    assert "a check can rewrite a file an earlier finding left changed" in section
 
 
 def test_a_per_file_pathspec_survives_quotes_and_brackets(tmp_path):
@@ -317,28 +315,81 @@ def test_a_per_file_pathspec_survives_quotes_and_brackets(tmp_path):
     assert ' M "say \\"hi\\".txt"' in status
 
 
-def test_a_declared_removal_counts_lines_as_git_does(tmp_path):
+@pytest.mark.parametrize("object_format", ["sha1", "sha256"])
+def test_a_declared_removal_counts_lines_as_git_does(tmp_path, object_format):
     """A declared removal's row comes from git's diff of the audited tree against the empty
-    tree: a text file's deletions, and no counts at all for a binary with newline bytes."""
+    tree of the checkout's object format: a text file's deletions, and no counts at all for a
+    binary with newline bytes."""
     section = _flat(_section("remediate-finding"))
     removal = _command(
         section, "git -C <repo> diff --no-ext-diff --no-textconv --numstat <subject.sha>"
     )
-    assert "4b825dc642cb6eb9a060e54bf8d69288fbee4904" in removal
+    assert "<empty-tree>" in removal
+    trees = dict(re.findall(r"`([0-9a-f]{40}|[0-9a-f]{64})` for `(sha1|sha256)`", section))
+    trees = {fmt: tree for tree, fmt in trees.items()}
     assert "keeps its `files_changed` entry but leaves out `additions` and `deletions`" in section
     assert "adds no lines to `diffstat`" in section
-    repo = _repo(tmp_path)
+    repo = tmp_path / "repo"
+    subprocess.run(
+        ["git", "init", "-q", f"--object-format={object_format}", str(repo)],
+        check=True,
+        env=_GIT_ENV,
+    )
+    assert _git(repo, "rev-parse", "--show-object-format").strip() == object_format
     (repo / "notes.txt").write_text("one\ntwo\nthree\n")
     (repo / "blob.bin").write_bytes(b"\x00\x01\n\n\n\n\xff\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "audited")
     sha = _git(repo, "rev-parse", "HEAD").strip()
+    # the skill's empty tree for this format is git's own
+    assert trees[object_format] == _git(repo, "hash-object", "-t", "tree", "/dev/null").strip()
     before = _git(repo, "status", "--porcelain")
-    assert _run(removal, repo, file="notes.txt", **{"subject.sha": sha}) == "0\t3\tnotes.txt\n"
-    assert _run(removal, repo, file="blob.bin", **{"subject.sha": sha}) == "-\t-\tblob.bin\n"
+    values = {"subject.sha": sha, "empty-tree": trees[object_format]}
+    assert _run(removal, repo, file="notes.txt", **values) == "0\t3\tnotes.txt\n"
+    assert _run(removal, repo, file="blob.bin", **values) == "-\t-\tblob.bin\n"
     # nothing on disk changed
     assert _git(repo, "status", "--porcelain") == before
     assert (repo / "notes.txt").exists() and (repo / "blob.bin").exists()
+
+
+def test_a_staged_rename_lists_each_side_as_its_own_entry(tmp_path):
+    """`status --no-renames` gives a staged rename's two paths as two entries, each its own
+    (C-quoted) name, so both sides reach the review and the counts."""
+    section = _flat(_section("remediate-finding"))
+    status = re.findall(r"git -C <repo> status[^`]*", section)
+    assert status and all("--no-renames" in s for s in status), status
+    repo = _repo(tmp_path)
+    (repo / 'old "name".txt').write_text("kept\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    _git(repo, "mv", 'old "name".txt', "new name.txt")
+    listing = _run(status[0], repo).splitlines()
+    assert sorted(listing) == ['A  "new name.txt"', 'D  "old \\"name\\".txt"'] or sorted(
+        listing
+    ) == [
+        "A  new name.txt",
+        'D  "old \\"name\\".txt"',
+    ], listing
+    review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
+    assert "deleted file mode" in _run(review, repo, file='old "name".txt')
+    assert "new file mode" in _run(review, repo, file="new name.txt")
+
+
+def test_a_check_that_only_flips_the_executable_bit_is_reviewed(tmp_path):
+    """The kept state is content and mode: a check can flip only the executable bit of an
+    already-changed file, which the caller commits, and the review diff shows it."""
+    section = _flat(_section("remediate-finding"))
+    assert "keep the content and the mode" in section
+    assert "a kept file whose content or mode now differs from what you kept" in section
+    assert "A pre-session file whose content and mode are unchanged stays out of scope" in section
+    repo = _repo(tmp_path)
+    (repo / "run.sh").write_text("echo audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "run.sh").write_text("echo earlier finding\n")
+    (repo / "run.sh").chmod(0o755)
+    review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
+    assert "new mode 100755" in _run(review, repo, file="run.sh")
 
 
 def test_framework_labels_are_the_framework_reference_first():
@@ -374,6 +425,16 @@ def test_a_rule_only_scanner_item_records_its_differential_as_unavailable():
     assert "In prepared-input mode there is no report: an item is scanner-backed when" in step
     assert "`items[].finding.occurrence.rule` is set" in step
     assert "unavailable (not executed), never as a pass" in step
+    # the skip is one keyed entry of the step map, never the whole field
+    assert "under the step's own key in the `metadata.additional.deterministic_steps` map" in step
+    assert '`"scanner-differential": "skipped: the prepared input names no scanner' in step
+    assert "Never name a scanner the input doesn't" in step
+    # and the regression review doesn't read the missing facts as a clean scan
+    regressions = _flat(
+        _skill("verify-remediation").split("### Phase 5 — Check for Regressions", 1)[1]
+    )
+    assert "**Start with the 4-pre differential when there is one.**" in regressions
+    assert "never read the missing facts as a clean scan" in regressions
     evidence = _phase("verify-remediation", "#### 4d.")
     assert "states its differential as unavailable (not executed)" in evidence
 

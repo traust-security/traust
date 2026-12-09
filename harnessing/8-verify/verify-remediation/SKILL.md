@@ -551,8 +551,10 @@ scanner checks mechanically.
    `items[].finding.occurrence.rule` is set, and nothing else in the input
    marks one. The input names neither the scanner nor the facts it
    recorded, so steps 2, 3 and 5 can't set up a differential for it. Record
-   `metadata.additional.deterministic_steps` as `"skipped: the prepared
-   input names no scanner or baseline facts"`, state the item's 4d
+   the skip under the step's own key in the
+   `metadata.additional.deterministic_steps` map, beside any other step:
+   `"scanner-differential": "skipped: the prepared input names no scanner
+   or baseline facts"`. Never name a scanner the input doesn't. State the item's 4d
    differential result as unavailable (not executed), never as a pass, and
    decide it on 4a and 4b. Skip the bullets below. Otherwise:
    - `scanner_correlation` entries with `tool: "opengrep"`, a `rule_id`,
@@ -741,7 +743,11 @@ Every verdict **must** include:
 Beyond verifying each original finding, scan the diff for **new
 vulnerabilities introduced by the patch**.
 
-**Start with the 4-pre differential**: any fact in the patched-checkout
+**Start with the 4-pre differential when there is one.** Where 4-pre
+recorded it as unavailable (a prepared-input item with only a scanner
+rule), there are no facts to compare: say in `notes` that the regression
+review had no mechanical pass, never read the missing facts as a clean
+scan, and go straight to the manual diff review below. Otherwise, any fact in the patched-checkout
 re-scan that has no counterpart in the original audit's facts — and whose
 `file` is in the Phase 2c diff scope — is a mechanical regression
 candidate (a new wildcard RBAC rule, a new `InsecureSkipVerify`, a new
