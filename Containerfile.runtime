@@ -46,7 +46,9 @@ COPY LICENSES/ ./LICENSES/
 # cache-to-checkout step, which clones over the local `file://` transport.
 # --extra s3: the runtime image is configuration-driven — a deployment that enables
 # artifacts.s3 in its mounted traust.yaml needs boto3 present, not a rebuild.
-RUN uv sync --frozen --no-dev --no-editable --extra s3 --python "${PYTHON_VERSION}"
+# --extra postgres: the same reasoning for the database driver — a deployment whose
+# mounted traust.yaml points at postgresql+psycopg needs psycopg, not a rebuild.
+RUN uv sync --frozen --no-dev --no-editable --extra s3 --extra postgres --python "${PYTHON_VERSION}"
 
 ARG TRAUST_ENGINE_SHA
 RUN UV_TOOL_DIR=/opt/traust-engine/tools UV_TOOL_BIN_DIR=/opt/traust-engine/bin \
@@ -83,10 +85,23 @@ COPY config/     /harness/config/
 COPY docs/       /harness/docs/
 COPY bin/        /harness/bin/
 
-RUN chown -R 1001:1001 /harness
+# owner 1001 (the image's USER) + group 0 (every container user's group on
+# OpenShift): writable both as the build-time smoke user (uid 1001, owner)
+# and under runtime arbitrary uids (gid 0, group write).
+RUN mkdir -p /opt/traust-home \
+    && chown -R 1001:0 /opt/traust-home && chmod -R g=u /opt/traust-home \
+    && chown -R 1001:1001 /harness
 # Deployment config (traust.yaml, model-registry, …) is mounted, never baked in.
 ENV TRAUST_CONFIG_HOME=/harness/deploy-config
 ENV HARNESS_ROOT=/harness
+# A writable HOME at an app-owned directory (the s2i-canonical shape: the
+# base images set ENV HOME for exactly this reason — "$HOME is not set by
+# default, but some applications need this variable"). Core's logging mkdirs
+# $HOME/.traust/logs; under OpenShift's arbitrary uids no /etc/passwd entry
+# can ever provide a home, so the image must own one. chgrp 0 + g=u makes it
+# writable by the root group every container user belongs to. Deployments
+# that want persistent logs set `home:` in their mounted config instead.
+ENV HOME=/opt/traust-home
 ENV PATH="/opt/traust/.venv/bin:/opt/traust-engine/bin:${PATH}"
 
 # --- Smoke test: the pinned Python stack imports and reports itself, as the runtime user ---
@@ -99,10 +114,14 @@ platform.python_version()" "${PYTHON_VERSION}" \
 print({n: v(n) for n in ('traust', 'traust-ledger', 'traust-contracts', 'traust-core')})" \
     && python -m traust.cli --help >/dev/null \
     && traust-engine --help >/dev/null \
-    && TRAUST_CONFIG_HOME=/tmp/smoke-home python -c "from traust.context import load; \
+    && TRAUST_CONFIG_HOME=/tmp/smoke-home python3 -c "from traust.context import load; \
 from traust.paths import OPENGREP_RULES_DIR as r; load(); \
 assert any(r.rglob('*.yaml')), f'no opengrep rules under {r}'" \
-    && echo "runtime image verified: traust stack importable, CLIs run, the pack loads"
+    && python3 -c "import os, pathlib, shutil; \
+h = pathlib.Path(os.environ['HOME']); d = h / '.traust' / 'logs'; d.mkdir(parents=True, exist_ok=True); \
+(d / 'smoke.log').write_text('ok'); assert (d / 'smoke.log').read_text() == 'ok'; \
+shutil.rmtree(h / '.traust'); print('HOME writable (and clean):', d)" \
+    && echo "runtime image verified: traust stack importable, CLIs run, the pack loads, HOME is writable"
 
 WORKDIR /workspace
 ENTRYPOINT ["/opt/traust/.venv/bin/python", "-m", "traust.cli"]
