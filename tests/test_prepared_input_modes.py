@@ -171,6 +171,10 @@ def test_remediation_can_run_the_checks_it_prescribes():
     diffs = re.findall(r"git -C <repo> diff[^`]*", section)
     assert diffs and all("--no-ext-diff --no-textconv" in d for d in diffs), diffs
     # a path is a literal pathspec, never a pattern (`routes/[id]/page.ts`)
-    assert all("':(literal)<file>'" in d for d in diffs if " -- " in d), diffs
-    assert all("--untracked-files=all" in s for s in re.findall(r"git -C <repo> status[^`]*", section))
+    # every per-file diff (against HEAD) names its path as a literal pathspec, never a pattern
+    per_file = [d for d in diffs if "HEAD" in d]
+    assert len(per_file) >= 2 and all(" -- ':(literal)<file>'" in d for d in per_file), diffs
+    assert all(
+        "--untracked-files=all" in s for s in re.findall(r"git -C <repo> status[^`]*", section)
+    )
     assert "run_checks.sh" in section and "Never run `run_checks.sh`" in section
