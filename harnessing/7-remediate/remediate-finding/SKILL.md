@@ -155,10 +155,17 @@ Phases 2, 3 and 4 run as written, with these differences:
 - **Phase 2 is per item.** An item already fixed at `subject.sha` is left out
   of the patch and named in `notes`. The report is `abandoned` only when every
   item in scope is already fixed.
-- **Phase 5b reviews exactly this session's edits:** `git -C <repo> diff
-  --no-ext-diff --no-textconv HEAD -- <file>` for each tracked file you
-  edited (staged changes included), and the full content of each file you
-  created. A REJECT blocks the caller's packaging as it blocks the push. Put
+- **Phase 4's checks may write files too.** After them, list the worktree
+  again: a file that neither the pre-session record nor your edits account
+  for is one the checks changed or created. The caller packages it all the
+  same, so treat it like your own edits, in the review and in
+  `files_changed`, and name it in `notes`.
+- **Phase 5b reviews exactly what the caller will package from this
+  session:** `git -C <repo> diff --no-ext-diff --no-textconv HEAD --
+  ':(literal)<file>'` for each tracked file edited (staged changes
+  included), the full content of each file created, and each declared
+  removal's path. The `:(literal)` pathspec keeps a path such as
+  `routes/[id]/page.ts` from matching as a pattern. A REJECT blocks the caller's packaging as it blocks the push. Put
   every file you edited back to the content you kept, and record REJECT and
   the reason in `notes`.
 - **Untracking is declared in the report** as a `change_type: "deleted"`
@@ -190,8 +197,11 @@ the input:
 - `patch`: Phase 3's `strategy`, `rationale`, `behaviour_change`,
   `residual_risk` and `tests_added`. `files_changed` lists exactly the files
   this session edited, created or declared removed. Take their counts from
-  `git -C <repo> diff --no-ext-diff --no-textconv --numstat HEAD -- <file>`
-  for tracked files, and from the line count for created files. A file the
+  `git -C <repo> diff --no-ext-diff --no-textconv --numstat HEAD --
+  ':(literal)<file>'` for edited tracked files, and from the line count for
+  created files. A declared removal leaves the file unchanged on disk, so
+  git shows no row for it: its row counts the file's lines at `subject.sha`
+  as deletions, with no additions. A file the
   worktree already changed before the session counts its earlier change
   too: name it in `notes`. `diffstat` totals those rows. On the
   `abandoned` path, use `assemble`'s row: `{"path": "(no changes)",
@@ -205,7 +215,8 @@ the input:
   one skipped (Core's own rule: none run leaves it `patched`). It is
   `abandoned` on Phase 2's already-fixed path. Never write `pr_opened`,
   `merged` or a revalidation status. `findings_addressed` counts the items
-  this patch addresses.
+  this patch addresses. Leave it out on the `abandoned` path, where it would
+  be zero and the schema's minimum is 1.
 
 Validate the report at `--output` with
 `python3 -m traust.cli reporting validate --schema contracts/schemas/remediation.schema.json <output>`

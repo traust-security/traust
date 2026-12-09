@@ -103,9 +103,10 @@ with `/remediate-finding`'s prepared-input mode. This mode adds:
 | `items[].finding.finding.id` | `verified_findings[].original_id`, `commit_timeline[].addresses` and coverage references, written directly, never from a scanner label |
 | `items[].finding.finding.title` | `original_title` |
 | `items[].finding.occurrence.severity` | `original_severity` |
-| `items[].finding.cwes` | `evidence.framework_reference`: the CWE ids joined with `, ` (one string). With no CWE, the scanner rule `items[].finding.occurrence.rule`; with neither, a missing prerequisite to report |
+| `items[].finding.cwes` | `evidence.framework_reference`: the CWE ids joined with `, ` (one string). With no CWE, the scanner rule `items[].finding.occurrence.rule` when it is at least 3 characters (the schema's minimum); otherwise a missing prerequisite to report |
 | `items[].finding.description`, `items[].finding.evidence`, `items[].finding.remediation`, `items[].finding.locations` | The original claim: what was wrong, where, and the quoted original code |
-| `items[].finding.occurrence.rule` | Present when a scanner reported the finding: it is scanner-backed for Phase 4-pre |
+| `items[].finding.occurrence.rule` | Present when a scanner reported the finding. The input carries neither the scanner's identity nor its original facts, so Phase 4-pre's differential can't be set up from it: record that finding's scanner differential as unavailable (not executed), never as a pass, and decide it on the source and root-cause comparison |
+| `items[].finding.labels` | The finding's taxonomy labels: with its CWEs, the framework references Phase 4b checks against. When none names the benchmark item, apply the CWE-level check and say the benchmark reference is unavailable |
 | `items[].decisions` | Earlier judgments (the triage rationale among them): a hint to check, and the source of a `disposition_rationale` |
 | `subject.sha` | `metadata.original_commit`, the audited commit |
 | `work_item.fix_commit` | `metadata.patched_commit`, the commit the checkout must be at |

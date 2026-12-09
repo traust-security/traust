@@ -30,7 +30,7 @@ MODES = {
 }
 # The input's own roots; report fields (`fork.fix_commit`, `metadata.*`) are not paths into it.
 _PATH = re.compile(
-    r"`((?:subject|work_item|findings|verifications|prepared_at|items\[\])(?:\.[A-Za-z_.\[\]]+)?)`"
+    r"`((?:subject|work_item|findings|verifications|prepared_at|items)(?:\[\])?(?:\.[A-Za-z_.\[\]]+)?)`"
 )
 
 
@@ -95,6 +95,8 @@ def test_the_resolver_refuses_a_path_that_misstates_an_array():
     assert not _resolves("items[].finding[].finding.id", VerificationInput)
     assert not _resolves("items.finding.finding.id", VerificationInput)
     assert not _resolves("subject[].sha", VerificationInput)
+    # a path that forgets `[]` is still extracted, so the resolver sees the typo
+    assert _paths("`items.finding.finding.id`") == {"items.finding.finding.id"}
 
 
 @pytest.mark.parametrize("name", sorted(MODES))
@@ -168,5 +170,7 @@ def test_remediation_can_run_the_checks_it_prescribes():
     section = " ".join(_section("remediate-finding").split())
     diffs = re.findall(r"git -C <repo> diff[^`]*", section)
     assert diffs and all("--no-ext-diff --no-textconv" in d for d in diffs), diffs
+    # a path is a literal pathspec, never a pattern (`routes/[id]/page.ts`)
+    assert all("':(literal)<file>'" in d for d in diffs if " -- " in d), diffs
     assert all("--untracked-files=all" in s for s in re.findall(r"git -C <repo> status[^`]*", section))
     assert "run_checks.sh" in section and "Never run `run_checks.sh`" in section
