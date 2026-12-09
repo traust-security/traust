@@ -15,7 +15,7 @@
 # pinDigests once merged — the traust-tools component nudges this component on every
 # tools rebuild). Local builds always override via scripts/build-toolchain-image.sh,
 # which passes the exact digest of the tools image it just produced.
-ARG TOOLS_IMAGE=quay.io/redhat-user-workloads/source-code-intelligence-tenant/traust/traust-tools:latest
+ARG TOOLS_IMAGE=quay.io/redhat-services-prod/source-code-intelligence-tenant/traust/traust-tools:latest@sha256:c394e8817cddcdfd0bbf37cc5761e5425db667e0fe2fd676e7c59b8458ee38dc
 ARG TOOLCHAIN_HASH=unknown
 ARG VCS_REF=unknown
 # The continuous-ops service (`traust-engine run|claim|healthz`), installed beside traust, not into it.
