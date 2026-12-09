@@ -111,7 +111,7 @@ substituting a ref.
 ## The caller's contract
 
 A caller that runs a skill in its prepared-input mode on a checkout it
-packages afterwards (SCI's worker is one) owes the skill four things:
+packages afterwards (SCI's worker is one) owes the skill five things:
 
 1. **It packages only a ready report.** `/remediate-finding` writes
    `summary.ready_for_review` on every report: `true` only when the checks
@@ -156,3 +156,11 @@ packages afterwards (SCI's worker is one) owes the skill four things:
    isn't enough, because a process a check left running can swap a
    component in between. A read whose target is anywhere else is refused,
    and a caller that can't confine the open runs no prepared-input session.
+5. **It packages only the paths the report names.** The skill sees the
+   audited checkout, and the caller may package against another base, such
+   as a commit holding earlier findings' fixes. A file that base tracks can
+   be ignored in the checkout from the start of a session, so no listing
+   the skill takes names it, and a check can still rewrite it. Before it
+   commits, the caller compares the paths it staged with the report's
+   `patch.files_changed`. A staged path the report doesn't name was never
+   reviewed: the caller handles the session like an unready report.

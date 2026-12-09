@@ -615,7 +615,7 @@ def test_the_caller_restores_records_and_packages_only_what_the_review_saw():
     """The caller's contract covers a failed restore, a missing report, an untracked path's mode
     and a declared removal's raw name."""
     contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
-    assert "owes the skill four things" in _flat(SHARED.read_text(encoding="utf-8"))
+    assert "owes the skill five things" in _flat(SHARED.read_text(encoding="utf-8"))
     assert "when it can't restore the checkout, it runs no later session on it" in contract
     assert "With no report at all, it still records a `checks_failed` result" in contract
     assert "built only from facts it attests itself" in contract
@@ -928,7 +928,7 @@ def test_the_pqc_patch_shows_lines_of_a_file_git_calls_binary(tmp_path):
     a file whose changes were omitted."""
     step = _phase("verify-remediation", "#### 5d.")
     assert "`--text` shows a file git would call binary as lines too" in step
-    assert "or a scoped file still shows no lines" in step
+    assert "a scoped file still shows no lines" in step
     (patch,) = re.findall(r"`(git -C <repo> diff [^`]*)`", step)
     repo, commits = _pqc_patch(
         tmp_path, {"tls.cnf": (b"\x00A=1\n", b"\x00A=1\nGODEBUG=tlsmlkem=0\n")}
@@ -974,3 +974,55 @@ def test_a_provider_downgrade_leaves_the_optional_tag_out():
         "The table assigns none to a class 3 provider downgrade, so that row leaves "
         "`pqc_classification` out"
     ) in step
+
+
+def test_the_caller_packages_only_the_paths_the_report_names(tmp_path):
+    """A file the caller's base tracks can be ignored in the checkout before the session starts:
+    no listing names it, so only the caller's staged-path check against `files_changed` sees a
+    check's rewrite of it."""
+    contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
+    assert "**It packages only the paths the report names.**" in contract
+    assert "compares the paths it staged with the report's `patch.files_changed`" in contract
+    assert "A staged path the report doesn't name was never reviewed" in contract
+    section = _flat(_section("remediate-finding"))
+    assert "already ignored when the session started is in no listing at all" in section
+    listing = _command(section, "git -C <repo> status --porcelain=v2")
+    lookup = _command(section, "git -C <repo> ls-files --others")
+    repo = _repo(tmp_path)
+    (repo / "app.go").write_text("audited\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    (repo / "fix_test.go").write_text("earlier finding's test\n")
+    (repo / ".git" / "info" / "exclude").write_text("fix_test.go\n")  # hidden before the session
+    assert _run(listing, repo) == ""  # the pre-session record has nothing to keep
+    (repo / "fix_test.go").write_text("\n")  # a check rewrites it
+    assert _run(listing, repo) == ""  # and no listing after the checks names it
+    # only a lookup by a name the skill already holds would find it
+    assert _run(lookup, repo, file="fix_test.go") == "fix_test.go\n"
+
+
+def test_the_pqc_search_treats_the_patch_as_text(tmp_path):
+    """A plain grep answers only with a binary-match notice for a NUL-bearing line; `grep -a`
+    returns the kill switch, and a notice alone is unavailable, never no match."""
+    step = _phase("verify-remediation", "#### 5d.")
+    (search,) = re.findall(r"`(grep -a [^`]*)`", step)
+    assert "or answers only with a binary-match notice" in step
+    (patch,) = re.findall(r"`(git -C <repo> diff [^`]*)`", step)
+    repo, commits = _pqc_patch(
+        tmp_path, {"tls.cnf": (b"\x00A=1\n", b"\x00A=1\nGODEBUG=tlsmlkem=0\x00\n")}
+    )
+    command = patch.replace("<repo>", shlex.quote(str(repo))).replace("<file>", "tls.cnf")
+    for key, value in commits.items():
+        command = command.replace(f"<{key}>", value)
+    raw = subprocess.run(
+        ["bash", "-c", command], check=True, capture_output=True, env=_GIT_ENV
+    ).stdout
+    pattern = search.replace("<pattern>", "tlsmlkem=0")
+    found = subprocess.run(
+        ["bash", "-c", pattern], input=raw, capture_output=True, check=False, env=_GIT_ENV
+    ).stdout
+    assert b"+GODEBUG=tlsmlkem=0" in found
+    plain = subprocess.run(
+        ["bash", "-c", "grep -E 'tlsmlkem=0'"], input=raw, capture_output=True, env=_GIT_ENV
+    ).stdout
+    assert b"+GODEBUG" not in plain and b"Binary file" in plain

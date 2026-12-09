@@ -228,7 +228,11 @@ Phases 2, 3 and 4 run as written, with these differences:
     compare its content as above. One this session created isn't tracked
     anywhere, and the caller's packaging skips an ignored file it doesn't
     track, so the report would name a file the fix lacks. Write
-    `summary.ready_for_review: false` and name it in `notes`;
+    `summary.ready_for_review: false` and name it in `notes`. A file the
+    caller's base tracks that was already ignored when the session started
+    is in no listing at all; the caller's check of its staged paths
+    against `files_changed` catches a check's rewrite of it (the caller's
+    contract);
   - a kept untracked file that neither the new listing nor that lookup
     names. The checks removed it, or replaced its directory. The report can't carry that
     loss: a `deleted` row declares untracking a file tracked at

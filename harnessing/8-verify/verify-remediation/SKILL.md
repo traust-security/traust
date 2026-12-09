@@ -843,8 +843,12 @@ with one single-quoted `':(literal)<file>'` word per scoped file and each
 matches only itself. `<repo>` is the checked-out repository, `--repo` in
 prepared-input mode, where `<original-commit>` is `subject.sha` and
 `<patched-commit>` is `work_item.fix_commit`. `--text` shows a file git
-would call binary as lines too. When that patch can't be produced, or a
-scoped file still shows no lines, record the mechanical check as
+would call binary as lines too. Search those lines as text as well: with a
+shell `grep`, pass `-a` (`grep -a -E '<pattern>'`), because a plain `grep`
+prints only `Binary file ... matches` for a line holding a NUL byte; where
+only the git wrapper runs, read the patch output itself. When that patch
+can't be produced, a scoped file still shows no lines, or a search errors
+or answers only with a binary-match notice, record the mechanical check as
 unavailable for it in `notes`, never as a pass. In prepared-input mode the input carries no `pqc_classification` (an
 item's labels are only `category` and `owasp-llm`), so run the three greps
 on every prepared diff and say in `notes` that the original
