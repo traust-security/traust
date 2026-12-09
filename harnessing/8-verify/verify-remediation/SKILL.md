@@ -103,10 +103,10 @@ with `/remediate-finding`'s prepared-input mode. This mode adds:
 | `items[].finding.finding.id` | `verified_findings[].original_id`, `commit_timeline[].addresses` and coverage references, written directly, never from a scanner label |
 | `items[].finding.finding.title` | `original_title` |
 | `items[].finding.occurrence.severity` | `original_severity` |
-| `items[].finding.cwes` | `evidence.framework_reference`: the CWE ids joined with `, ` (one string). With no CWE, the scanner rule `items[].finding.occurrence.rule` when it is at least 3 characters (the schema's minimum); otherwise a missing prerequisite to report |
+| `items[].finding.labels[].taxonomy` / `items[].finding.labels[].label` | A label is a framework reference only when its taxonomy is `owasp-llm` (an OWASP Top 10 for LLM Applications id, `LLM01` to `LLM10`), the one framework taxonomy Core records labels under. `evidence.framework_reference` is those labels joined with `, ` (one string) when the item has any. Phase 4b checks the same ids. Any other taxonomy (`category`, say) is context, never a framework reference |
+| `items[].finding.cwes` | `evidence.framework_reference` when the item has no framework label: the CWE ids joined with `, `. With neither, the scanner rule `items[].finding.occurrence.rule` when it is at least 3 characters (the schema's minimum); otherwise a missing prerequisite to report |
 | `items[].finding.description`, `items[].finding.evidence`, `items[].finding.remediation`, `items[].finding.locations` | The original claim: what was wrong, where, and the quoted original code |
 | `items[].finding.occurrence.rule` | Present when a scanner reported the finding. The input carries neither the scanner's identity nor its original facts, so Phase 4-pre's differential can't be set up from it: record that finding's scanner differential as unavailable (not executed), never as a pass, and decide it on the source and root-cause comparison |
-| `items[].finding.labels` | The finding's taxonomy labels: with its CWEs, the framework references Phase 4b checks against. When none names the benchmark item, apply the CWE-level check and say the benchmark reference is unavailable |
 | `items[].decisions` | Earlier judgments (the triage rationale among them): a hint to check, and the source of a `disposition_rationale` |
 | `subject.sha` | `metadata.original_commit`, the audited commit |
 | `work_item.fix_commit` | `metadata.patched_commit`, the commit the checkout must be at |
@@ -546,7 +546,15 @@ facts; verify those by **re-running the same scanner against the patched
 checkout** and reading the differential — not by re-reading code the
 scanner checks mechanically.
 
-1. **Identify the scanner-backed findings** in the original report:
+1. **Identify the scanner-backed findings** in the original report. In
+   prepared-input mode there is no report: an item is scanner-backed when
+   `items[].finding.occurrence.rule` is set, and nothing else in the input
+   marks one. The input names neither the scanner nor the facts it
+   recorded, so steps 2, 3 and 5 can't set up a differential for it. Record
+   `metadata.additional.deterministic_steps` as `"skipped: the prepared
+   input names no scanner or baseline facts"`, state the item's 4d
+   differential result as unavailable (not executed), never as a pass, and
+   decide it on 4a and 4b. Skip the bullets below. Otherwise:
    - `scanner_correlation` entries with `tool: "opengrep"`, a `rule_id`,
      and `result: "promoted"` — their `finding_ids` are opengrep-backed.
    - Findings whose `locations`/evidence cite `scan_k8s_hardening` facts
@@ -649,7 +657,17 @@ For each `locations[]` entry in the finding:
 #### 4b. Apply framework-specific verification
 
 Based on the finding's `category`, `cwes`, and framework references,
-apply the same checks the original audit would have:
+apply the same checks the original audit would have.
+
+In prepared-input mode the criteria are the ones the item names: its
+framework labels (`owasp-llm` ids, checked against that OWASP LLM
+category) and its CWEs. Apply a framework-specific check only for a
+criterion the item names. When it names a CWE but no benchmark item (no
+K-ID, CIS section, STIG ID, SLSA level or PEACH parameter), apply the
+CWE-level check, say in the verdict's explanation that the prepared input
+carries no benchmark reference, and scope the verdict to the source and
+root cause you verified. Never infer a benchmark item the input doesn't
+name.
 
 **OWASP ASVS findings**: Verify the specific ASVS requirement is now met.
 For example, if the finding cited CWE-918 (SSRF), verify that URL inputs
@@ -709,7 +727,9 @@ Every verdict **must** include:
 3a. **Differential result** — for scanner-backed findings (4-pre), state
    whether the backing fact is absent, persisting, or moved in the
    re-scan of the patched checkout, with the rule/check id and
-   `file:line`
+   `file:line`. A prepared-input item whose only scanner marker is
+   `occurrence.rule` states its differential as unavailable (not
+   executed), with that rule id
 4. **Residual risk** — if `partially_resolved` or `new_approach`, describe
    any remaining risk
 5. **Disposition rationale** — if `false_positive` or `risk_accepted`,

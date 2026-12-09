@@ -143,9 +143,21 @@ Phases 2, 3 and 4 run as written, with these differences:
   Never run `run_checks.sh` on it: that script sanitizes the checkout's git
   metadata in place. Where the caller provides no door, record an honest
   `skip` for each check. Target code may have changed the checkout's git
-  configuration during the checks, so every diff of the checkout this mode
-  runs passes `--no-ext-diff --no-textconv`, and no diff driver it
-  configured ever runs.
+  configuration during the checks. Every git call on the checkout runs
+  through the caller's git wrapper (`harness-git` on the worker lanes),
+  which disables the target's filters, drivers and attributes
+  ([prepared-input.md](../../../docs/prepared-input.md), the caller's
+  contract). Every diff of the checkout this mode runs also passes
+  `--no-ext-diff --no-textconv`, so no diff driver the target configured
+  ever runs.
+- **Paths are literal, one shell word each.** Every per-file command
+  passes its file as one single-quoted `:(literal)` pathspec, so a path
+  such as `routes/[id]/page.ts` matches only itself. Write each `'` in the
+  path as `'\''`: `it's.go` is `':(literal)it'\''s.go'`. `status
+  --porcelain` prints a path with unusual characters (a quote, a
+  backslash, a control or non-ASCII byte) C-quoted: wrapped in `"` with
+  backslash escapes (`\"`, `\\`, `\t`, `\n`, octal `\303\251`). Decode
+  such an entry to its real name before using it.
 - **Scope is this session's edits.** Before the first edit, record which
   files the worktree already changes against `subject.sha`
   (`git -C <repo> status --porcelain --untracked-files=all`): with
@@ -155,19 +167,25 @@ Phases 2, 3 and 4 run as written, with these differences:
 - **Phase 2 is per item.** An item already fixed at `subject.sha` is left out
   of the patch and named in `notes`. The report is `abandoned` only when every
   item in scope is already fixed.
-- **Phase 4's checks may write files too.** After them, list the worktree
-  again: a file that neither the pre-session record nor your edits account
-  for is one the checks changed or created. The caller packages it all the
-  same, so treat it like your own edits, in the review and in
-  `files_changed`, and name it in `notes`.
+- **Phase 4's checks may write files too.** Immediately before them, keep
+  the content of every file the pre-session record lists and of every file
+  you edited. After them, list the worktree again and read each kept file
+  back. A file the checks changed or created is one that neither the
+  pre-session record nor your edits account for, or a kept file whose
+  content now differs from what you kept: a check can rewrite a file an
+  earlier finding left changed, and its status line looks the same. The
+  caller packages it all the same, so treat it like your own edits, in the
+  review and in `files_changed`, and name it in `notes`. A pre-session file
+  whose content is unchanged stays out of scope.
 - **Phase 5b reviews exactly what the caller will package from this
   session:** `git -C <repo> diff --no-ext-diff --no-textconv HEAD --
   ':(literal)<file>'` for each tracked file edited (staged changes
   included), the full content of each file created, and each declared
-  removal's path. The `:(literal)` pathspec keeps a path such as
-  `routes/[id]/page.ts` from matching as a pattern. A REJECT blocks the caller's packaging as it blocks the push. Put
-  every file you edited back to the content you kept, and record REJECT and
-  the reason in `notes`.
+  removal's path. A REJECT blocks the caller's packaging as it blocks the
+  push: write `summary.ready_for_review: false`, and record REJECT and the
+  reason in `notes`. The caller then packages nothing from this session,
+  the files it created included, and returns its checkout to the state
+  before it. Don't try to undo your edits yourself.
 - **Untracking is declared in the report** as a `change_type: "deleted"`
   row (see "Untracking a file is declarable" below). The caller stages those
   rows; nothing here deletes a file.
@@ -200,8 +218,15 @@ the input:
   `git -C <repo> diff --no-ext-diff --no-textconv --numstat HEAD --
   ':(literal)<file>'` for edited tracked files, and from the line count for
   created files. A declared removal leaves the file unchanged on disk, so
-  git shows no row for it: its row counts the file's lines at `subject.sha`
-  as deletions, with no additions. A file the
+  the worktree diff shows no row for it. Take its row from git's own count
+  of the deletion against the audited tree, which changes nothing on disk:
+  `git -C <repo> diff --no-ext-diff --no-textconv --numstat <subject.sha>
+  4b825dc642cb6eb9a060e54bf8d69288fbee4904 -- ':(literal)<file>'` (the
+  second commit-ish is git's empty tree). A text file counts its deletions
+  there, with no additions. A row git counts as binary (`-` for both
+  numbers, here or in any numstat above) keeps its `files_changed` entry
+  but leaves out `additions` and `deletions`, and adds no lines to
+  `diffstat`: a binary blob's newline bytes are not lines. A file the
   worktree already changed before the session counts its earlier change
   too: name it in `notes`. `diffstat` totals those rows. On the
   `abandoned` path, use `assemble`'s row: `{"path": "(no changes)",
@@ -217,16 +242,24 @@ the input:
   `merged` or a revalidation status. `findings_addressed` counts the items
   this patch addresses. Leave it out on the `abandoned` path, where it would
   be zero and the schema's minimum is 1.
+- `summary.ready_for_review`, always written: `true` only when
+  `summary.status` is `checks_passed` and Phase 5b answered ACCEPT, and
+  `false` on every other path (a REJECT, `checks_failed`, `patched`,
+  `abandoned`). It is the caller's packaging gate: the caller packages and
+  pushes this session's worktree only when it is `true`.
 
 Validate the report at `--output` with
 `python3 -m traust.cli reporting validate --schema contracts/schemas/remediation.schema.json <output>`
 (the lane's packaged `reporting validate` door where it provides one), and
 fix every error before finishing. Leave the staged input and the checkout's
-`.git` untouched. The caller commits the worktree, adds that commit as the
-report's `fork.fix_commit` (with the fork facts it attests), pushes, and
-records the report through its SDK. A report recorded without
-`fork.fix_commit` leaves the work item with no fix commit, and a later
-prepared verification of it stops at its input check.
+`.git` untouched. When `summary.ready_for_review` is `true`, the caller
+commits the worktree, adds that commit as the report's `fork.fix_commit`
+(with the fork facts it attests), pushes, and records the report through
+its SDK. Otherwise it records the report and pushes nothing (fail closed;
+[prepared-input.md](../../../docs/prepared-input.md), the caller's
+contract). A report recorded without `fork.fix_commit` leaves the work item
+with no fix commit, and a later prepared verification of it stops at its
+input check.
 
 ### Work-item mode
 

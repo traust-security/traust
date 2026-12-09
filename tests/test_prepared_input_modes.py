@@ -10,8 +10,12 @@ produces (verify-remediation's retired `--native-input` mode read `source_subjec
 
 from __future__ import annotations
 
+import json
 import re
+import shlex
+import subprocess
 import typing
+from importlib import resources
 from pathlib import Path
 
 import pydantic
@@ -178,3 +182,205 @@ def test_remediation_can_run_the_checks_it_prescribes():
         "--untracked-files=all" in s for s in re.findall(r"git -C <repo> status[^`]*", section)
     )
     assert "run_checks.sh" in section and "Never run `run_checks.sh`" in section
+
+
+def _phase(name: str, heading: str) -> str:
+    """One `####` phase of a skill: its heading to the next heading of that level or above."""
+    text = _skill(name)
+    start = text.index(heading)
+    nxt = re.search(r"^#{2,4} ", text[start + len(heading) :], re.MULTILINE)
+    assert nxt is not None
+    return " ".join(text[start : start + len(heading) + nxt.start()].split())
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _command(section: str, prefix: str) -> str:
+    """The one backticked command in `section` that starts with `prefix`."""
+    found = [c for c in re.findall(r"`(git -C <repo> [^`]*)`", section) if c.startswith(prefix)]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=_GIT_ENV)
+    return repo
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=_GIT_ENV
+    ).stdout
+
+
+_GIT_ENV = {
+    "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+    "HOME": "/nonexistent",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+    "GIT_AUTHOR_NAME": "fixture",
+    "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+    "GIT_COMMITTER_NAME": "fixture",
+    "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+}
+
+
+def _run(template: str, repo: Path, **values: str) -> str:
+    """The skill's command as an agent substitutes it: `<file>` escaped by the skill's rule."""
+    command = template.replace("<repo>", shlex.quote(str(repo)))
+    for key, value in values.items():
+        if key == "file":
+            value = value.replace("'", "'\\''")
+        command = command.replace(f"<{key}>", value)
+    return subprocess.run(
+        ["bash", "-c", command], check=True, capture_output=True, text=True, env=_GIT_ENV
+    ).stdout
+
+
+def test_the_caller_packages_only_a_ready_report():
+    """Owner decision 2026-12-08: the caller pushes only when `summary.ready_for_review` is
+    true, so a rejected or failed patch is recorded and never packaged."""
+    schema = json.loads(
+        resources.files("traust_contracts")
+        .joinpath("artifacts_schema/v1/remediation.schema.json")
+        .read_text()
+    )
+    assert "ready_for_review" in schema["$defs"]["summary"]["properties"]
+    section = _flat(_section("remediate-finding"))
+    assert (
+        "`summary.ready_for_review`, always written: `true` only when `summary.status` is "
+        "`checks_passed` and Phase 5b answered ACCEPT, and `false` on every other path"
+    ) in section
+    assert "A REJECT blocks the caller's packaging as it blocks the push: write " in section
+    assert "`summary.ready_for_review: false`" in section
+    # the agent can't delete the files it created: the caller's reset does, so it never tries
+    assert "Put every file you edited back" not in section
+    assert "When `summary.ready_for_review` is `true`, the caller commits the worktree" in section
+    contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
+    assert (
+        "The caller commits, pushes and records the session's worktree only when it is `true`"
+        in (contract)
+    )
+    assert "is `false` or absent" in contract and "pushes nothing" in contract
+    assert "returns its checkout to the state before the session" in contract
+
+
+def test_the_callers_git_wrapper_runs_none_of_the_targets_filters_drivers_or_attributes():
+    contract = _flat(SHARED.read_text(encoding="utf-8").split("## The caller's contract", 1)[1])
+    assert "**Its git wrapper disables the target's filters, drivers and attributes.**" in contract
+    assert "a clean filter fires on a plain worktree `git status` or `git diff`" in contract
+    section = _flat(_section("remediate-finding"))
+    assert "Every git call on the checkout runs through the caller's git wrapper" in section
+    assert "disables the target's filters, drivers and attributes" in section
+
+
+def test_a_check_that_rewrites_an_already_changed_file_is_reviewed():
+    """A file an earlier finding left dirty keeps its status line when a check rewrites it:
+    only its content tells, so the mode keeps the content before the checks and compares."""
+    section = _flat(_section("remediate-finding"))
+    assert (
+        "Immediately before them, keep the content of every file the pre-session record lists"
+    ) in section
+    assert "a kept file whose content now differs from what you kept" in section
+    assert "A pre-session file whose content is unchanged stays out of scope" in section
+
+
+def test_a_per_file_pathspec_survives_quotes_and_brackets(tmp_path):
+    """The per-file diff and numstat, substituted as the skill says, name exactly the file:
+    an apostrophe stays inside the shell word and brackets stay literal."""
+    section = _flat(_section("remediate-finding"))
+    assert "Write each `'` in the path as `'\\''`" in section
+    assert "Decode such an entry to its real name before using it" in section
+    repo = _repo(tmp_path)
+    names = ["it's.go", "routes/[id]/page.ts", "routes/i/page.ts", 'say "hi".txt']
+    for name in names:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("before\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    for name in names:
+        (repo / name).write_text("after\n")
+    review = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv HEAD --")
+    numstat = _command(section, "git -C <repo> diff --no-ext-diff --no-textconv --numstat HEAD")
+    for name in ("it's.go", "routes/[id]/page.ts", 'say "hi".txt'):
+        diff = _run(review, repo, file=name)
+        assert [h.rstrip("\t") for h in re.findall(r"^\+\+\+ (.*)$", diff, re.M)] == [
+            '"b/say \\"hi\\".txt"' if '"' in name else f"b/{name}"
+        ], diff
+        rows = _run(numstat, repo, file=name).splitlines()
+        assert len(rows) == 1 and rows[0].startswith("1\t1\t"), rows
+    # and the status listing C-quotes the name the skill says to decode
+    status = _git(repo, "status", "--porcelain", "--untracked-files=all")
+    assert ' M "say \\"hi\\".txt"' in status
+
+
+def test_a_declared_removal_counts_lines_as_git_does(tmp_path):
+    """A declared removal's row comes from git's diff of the audited tree against the empty
+    tree: a text file's deletions, and no counts at all for a binary with newline bytes."""
+    section = _flat(_section("remediate-finding"))
+    removal = _command(
+        section, "git -C <repo> diff --no-ext-diff --no-textconv --numstat <subject.sha>"
+    )
+    assert "4b825dc642cb6eb9a060e54bf8d69288fbee4904" in removal
+    assert "keeps its `files_changed` entry but leaves out `additions` and `deletions`" in section
+    assert "adds no lines to `diffstat`" in section
+    repo = _repo(tmp_path)
+    (repo / "notes.txt").write_text("one\ntwo\nthree\n")
+    (repo / "blob.bin").write_bytes(b"\x00\x01\n\n\n\n\xff\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "audited")
+    sha = _git(repo, "rev-parse", "HEAD").strip()
+    before = _git(repo, "status", "--porcelain")
+    assert _run(removal, repo, file="notes.txt", **{"subject.sha": sha}) == "0\t3\tnotes.txt\n"
+    assert _run(removal, repo, file="blob.bin", **{"subject.sha": sha}) == "-\t-\tblob.bin\n"
+    # nothing on disk changed
+    assert _git(repo, "status", "--porcelain") == before
+    assert (repo / "notes.txt").exists() and (repo / "blob.bin").exists()
+
+
+def test_framework_labels_are_the_framework_reference_first():
+    """A recognized framework label (Core's `owasp-llm` taxonomy, the contracts' OWASP LLM ids)
+    is the report's `evidence.framework_reference` before a CWE or scanner rule; no other
+    taxonomy is accepted as one."""
+    from traust_core.v1.services.findings import intake
+
+    assert intake.OWASP_LLM == "owasp-llm"
+    llm = json.loads(
+        resources.files("traust_contracts").joinpath("enums/v1/owasp-llm-category.json").read_text()
+    )
+    assert llm["values"][0] == "LLM01" and llm["values"][-1] == "LLM10"
+    section = _section("verify-remediation")
+    rows = [line for line in section.splitlines() if "evidence.framework_reference" in line]
+    labels = [r for r in rows if r.startswith("| `items[].finding.labels[].taxonomy`")]
+    cwes = [r for r in rows if r.startswith("| `items[].finding.cwes`")]
+    assert len(labels) == 1 and len(cwes) == 1, rows
+    assert "only when its taxonomy is `owasp-llm`" in labels[0]
+    assert "`LLM01` to `LLM10`" in labels[0]
+    assert (
+        "Any other taxonomy (`category`, say) is context, never a framework reference"
+        in (labels[0])
+    )
+    assert "when the item has no framework label" in cwes[0]
+    assert section.index(labels[0]) < section.index(cwes[0])
+
+
+def test_a_rule_only_scanner_item_records_its_differential_as_unavailable():
+    """Phase 4-pre names the prepared input's only scanner marker and never sets up a
+    differential the input can't support (no scanner identity, no baseline facts)."""
+    step = _phase("verify-remediation", "#### 4-pre.")
+    assert "In prepared-input mode there is no report: an item is scanner-backed when" in step
+    assert "`items[].finding.occurrence.rule` is set" in step
+    assert "unavailable (not executed), never as a pass" in step
+    evidence = _phase("verify-remediation", "#### 4d.")
+    assert "states its differential as unavailable (not executed)" in evidence
+
+
+def test_framework_checks_apply_only_to_criteria_the_item_names():
+    step = _phase("verify-remediation", "#### 4b.")
+    assert "In prepared-input mode the criteria are the ones the item names" in step
+    assert "apply the CWE-level check" in step
+    assert "the prepared input carries no benchmark reference" in step
+    assert "Never infer a benchmark item the input doesn't name" in step

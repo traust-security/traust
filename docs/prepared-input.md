@@ -87,6 +87,7 @@ its alone.
 | `items[].finding.remediation` | The source's remediation text |
 | `items[].finding.locations` | Where it is: `path`, `line_start`, `line_end`, `symbol` |
 | `items[].finding.cwes` | Its CWE ids |
+| `items[].finding.labels` | Its taxonomy labels, each a `taxonomy` and a `label`: `owasp-llm` labels are OWASP Top 10 for LLM Applications ids, `category` labels its finding category |
 | `items[].decisions` | Every decision on the finding, the triage rationale among them |
 
 A location's lines become a report location the way Core's `assemble` writes
@@ -106,3 +107,28 @@ fails:
 
 Never repair a failed check by dropping an item, matching by title, or
 substituting a ref.
+
+## The caller's contract
+
+A caller that runs a skill in its prepared-input mode on a checkout it
+packages afterwards (SCI's worker is one) owes the skill two things:
+
+1. **It packages only a ready report.** `/remediate-finding` writes
+   `summary.ready_for_review` on every report: `true` only when the checks
+   passed and its independent review accepted the patch. The caller commits,
+   pushes and records the session's worktree only when it is `true`. When it
+   is `false` or absent (a rejected or failed patch, or no report), the
+   caller records the result, pushes nothing, and returns its checkout to
+   the state before the session, so a later session never inherits the
+   unready patch. Fail closed.
+2. **Its git wrapper disables the target's filters, drivers and
+   attributes.** Target code, such as the repository's own tests run as
+   checks, can write the checkout's `.git/config` and
+   `.git/info/attributes`, and a clean filter fires on a plain worktree
+   `git status` or `git diff`. Every git call the skill makes on the
+   checkout runs through the caller's wrapper, which runs none of the
+   filters, diff or merge drivers the checkout's config defines and none of
+   the attributes the target can plant. That is the same posture as the
+   diff drivers the skill already disables with `--no-ext-diff
+   --no-textconv`, and the hooks and fsmonitor any wrapper pins off. On SCI's
+   worker it is `harness-git`.
