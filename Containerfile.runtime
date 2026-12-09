@@ -63,11 +63,17 @@ RUN uv sync --frozen --no-dev --no-editable --extra s3 --extra postgres --python
 # so the overrides file (generated from uv.lock itself, never hand-copied) re-points the
 # resolution at the harness pins. The smoke test also asserts the two venvs agree, so any
 # future drift fails the build regardless of how the resolution is expressed.
+# The traust-core override line carries the `postgres` extra: uv overrides replace the whole
+# requirement, so a bare `traust-core @ git+...` silently drops the `traust-core[postgres]`
+# the engine declares — and the tool venv ends up without psycopg (the engine's DB paths
+# then die on import). The extra is part of the override, not a `--with` bolt-on, so the
+# driver stays declared by the engine's own metadata.
 ARG TRAUST_ENGINE_SHA
 RUN python3.11 -c "import tomllib; \
 lock = tomllib.load(open('uv.lock', 'rb')); \
 names = ('traust-contracts', 'traust-core', 'traust-ledger'); \
-print('\n'.join(f\"{p['name']} @ git+{p['source']['git'].split('?')[0].split('#')[0]}@{p['source']['git'].split('#')[1]}\" \
+extras = {'traust-core': '[postgres]'}; \
+print('\n'.join(f\"{p['name']}{extras.get(p['name'], '')} @ git+{p['source']['git'].split('?')[0].split('#')[0]}@{p['source']['git'].split('#')[1]}\" \
 for name in names for p in lock['package'] if p['name'] == name))" > /tmp/tool-overrides.txt \
     && cat /tmp/tool-overrides.txt \
     && UV_TOOL_DIR=/opt/traust-engine/tools UV_TOOL_BIN_DIR=/opt/traust-engine/bin \
@@ -137,6 +143,8 @@ print({n: v(n) for n in ('traust', 'traust-ledger', 'traust-contracts', 'traust-
     && traust-engine --help | grep -q healthz \
     && /opt/traust-engine/tools/traust-engine/bin/python -c "from traust.ops.router import SecurityRouter; \
 print('uv-tool venv: traust.ops.router.SecurityRouter importable')" \
+    && /opt/traust-engine/tools/traust-engine/bin/python -c "import psycopg; \
+print('uv-tool venv: psycopg importable', psycopg.__version__)" \
     && for pkg in traust-core traust-contracts traust-ledger; do \
          pin="$(python -c "import json,importlib.metadata as m; print(json.loads(m.distribution('$pkg').read_text('direct_url.json'))['vcs_info']['commit_id'])")"; \
          tool="$(/opt/traust-engine/tools/traust-engine/bin/python -c "import json,importlib.metadata as m; print(json.loads(m.distribution('$pkg').read_text('direct_url.json'))['vcs_info']['commit_id'])")"; \
@@ -150,7 +158,7 @@ assert any(r.rglob('*.yaml')), f'no opengrep rules under {r}'" \
 h = pathlib.Path(os.environ['HOME']); d = h / '.traust' / 'logs'; d.mkdir(parents=True, exist_ok=True); \
 (d / 'smoke.log').write_text('ok'); assert (d / 'smoke.log').read_text() == 'ok'; \
 shutil.rmtree(h / '.traust'); print('HOME writable (and clean):', d)" \
-    && echo "runtime image verified: traust stack importable, CLIs run, healthz present, uv-tool venv matches harness pins, the pack loads, HOME is writable"
+    && echo "runtime image verified: traust stack importable, CLIs run, healthz present, uv-tool venv matches harness pins, psycopg importable in the tool venv, the pack loads, HOME is writable"
 
 WORKDIR /workspace
 ENTRYPOINT ["/opt/traust/.venv/bin/python", "-m", "traust.cli"]
