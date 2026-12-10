@@ -5,7 +5,6 @@ Segment layout is declared by kind, never inferred from the directory name.
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -17,15 +16,14 @@ from traust.inventory import (
 )
 
 
-def _inputs(text: str | None) -> Path:
-    td = Path(tempfile.mkdtemp())
+def _inputs(td: Path, text: str | None) -> Path:
     if text is not None:
         (td / "inventory.yaml").write_text(text)
     return td
 
 
-def test_missing_descriptor_means_every_segment_is_groups():
-    d = load_descriptor(_inputs(None))
+def test_missing_descriptor_means_every_segment_is_groups(tmp_path):
+    d = load_descriptor(_inputs(tmp_path, None))
     assert d.path is None
     assert d.kind("openshift") == DEFAULT_KIND
     assert d.kind("anything") == "groups"
@@ -39,15 +37,16 @@ def test_none_inputs_is_the_empty_descriptor():
     assert load_descriptor(None).kind("x") == "groups"
 
 
-def test_declared_kinds_labels_and_priority_order():
+def test_declared_kinds_labels_and_priority_order(tmp_path):
     d = load_descriptor(
         _inputs(
+            tmp_path,
             "segments:\n"
             "  platform: {kind: release-payload, label: Platform, "
             "release_label: 'PLT {version}'}\n"
             "  catalog: {kind: catalog}\n"
             "  svc: {kind: services, label: Services}\n"
-            "  extra:\n"
+            "  extra:\n",
         )
     )
     assert d.kind("platform") == "release-payload"
@@ -65,8 +64,8 @@ def test_declared_kinds_labels_and_priority_order():
     assert d.priority(["zzz", "svc", "aaa", "platform"]) == ["platform", "svc", "aaa", "zzz"]
 
 
-def test_kind_string_shorthand():
-    d = load_descriptor(_inputs("segments:\n  svc: services\n"))
+def test_kind_string_shorthand(tmp_path):
+    d = load_descriptor(_inputs(tmp_path, "segments:\n  svc: services\n"))
     assert d.kind("svc") == "services"
 
 
@@ -79,6 +78,6 @@ def test_kind_string_shorthand():
         "segments:\n  x: 42\n",
     ],
 )
-def test_malformed_descriptor_is_an_error_not_a_silent_default(text):
+def test_malformed_descriptor_is_an_error_not_a_silent_default(tmp_path, text):
     with pytest.raises(InventoryDescriptorError):
-        load_descriptor(_inputs(text))
+        load_descriptor(_inputs(tmp_path, text))

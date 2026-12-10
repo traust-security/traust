@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import subprocess
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -91,6 +92,9 @@ def forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Forge:
     monkeypatch.setitem(mirror._FETCH_ENV, "GIT_ALLOW_PROTOCOL", "https:file")
     (tmp_path / "tmp").mkdir()
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    # tempfile caches its directory on first use, so the env var alone never reaches core's
+    # mkdtemp in this process: without this, every workspace lands in the real TMPDIR.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
     made.config.mkdir()
     (made.config / "traust.yaml").write_text(
         yaml.safe_dump(

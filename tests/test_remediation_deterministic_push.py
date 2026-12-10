@@ -82,10 +82,10 @@ def _origin_with_base(tmp_path):
 WORK_ITEM = "00000000-0000-4000-8000-000000000001"
 
 
-def _core_naming(committer):
-    """A stand-in `traust` CLI on PYTHONPATH: `remediation prepare WORK_ITEM` answers with
-    `committer`, or fails when it is None — what push_fix.sh asks core for the committer."""
-    root = Path(tempfile.mkdtemp(prefix="core-stub-"))
+def _core_naming(root, committer):
+    """A stand-in `traust` CLI on PYTHONPATH, written under `root`: `remediation prepare
+    WORK_ITEM` answers with `committer`, or fails when it is None — what push_fix.sh asks core
+    for the committer."""
     (root / "traust" / "cli").mkdir(parents=True)
     (root / "traust" / "__init__.py").write_text("")
     (root / "traust" / "cli" / "__init__.py").write_text("")
@@ -104,17 +104,30 @@ def _script(*args, drop_env=(), env_extra=None, committer="traust-remediation", 
         env.pop(k, None)
     if env_extra:
         env.update(env_extra)
-    if args[:1] == ("commit",):
-        env["PYTHONPATH"] = os.pathsep.join((_core_naming(committer), env.get("PYTHONPATH", "")))
-        if work_item:
-            args = ("commit", "--work-item", WORK_ITEM, *args[1:])
-    return subprocess.run(
-        ["bash", str(PUSH_FIX), *args],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        env=env,
-    )
+    with tempfile.TemporaryDirectory(prefix="core-stub-") as stub:
+        if args[:1] == ("commit",):
+            env["PYTHONPATH"] = os.pathsep.join(
+                (_core_naming(Path(stub), committer), env.get("PYTHONPATH", ""))
+            )
+            if work_item:
+                args = ("commit", "--work-item", WORK_ITEM, *args[1:])
+        return subprocess.run(
+            ["bash", str(PUSH_FIX), *args],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=env,
+        )
+
+
+@pytest.fixture(autouse=True)
+def _fix_clones_under_tmp_path(tmp_path, monkeypatch):
+    """`commit` keeps its clone for a later `push` or `discard` (the script's contract), so a
+    test that stops after `commit` would leave it in the real TMPDIR: the script's TMPDIR is
+    the test's own directory instead. Tests that pass their own TMPDIR still win."""
+    scratch = tmp_path / "tmpdir"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
 
 
 def _patched_worktree(origin, base, tmp_path):
