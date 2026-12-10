@@ -47,7 +47,6 @@ from traust_core.v1.models.artifacts import (
 )
 from traust_core.v1.models.common import Provenance, every_item
 from traust_core.v1.models.dependencies import ImpactExport
-from traust_core.v1.models.findings import FindingFilter
 from traust_core.v1.models.inventory import Repository, RepositoryFilter
 from traust_core.v1.models.operations import WorkerId
 from traust_core.v1.models.remediation import (
@@ -641,11 +640,11 @@ def verify_sweep(argv: list[str] | None = None) -> int:
             # doesn't settle (dependency.gap: undetermined), so a repository whose rows all
             # eliminate stays in scope while Core holds an open finding for this advisory
             eliminated = {row.repository_url for row in impact.repos} - wanted
-            for id_, repo in repos.items():
-                if repo.url in eliminated and _holds_open_advisory_finding(
-                    services, id_, impact.advisory_id
-                ):
-                    wanted.add(repo.url)
+            candidates = {id_: repo for id_, repo in repos.items() if repo.url in eliminated}
+            wanted |= {
+                candidates[id_].url
+                for id_ in _holding_open_advisory_findings(services, candidates, impact)
+            }
             repos = {id_: repo for id_, repo in repos.items() if repo.url in wanted}
         sweep = services.verification.sweep(list(repos), args.include_branches)
         doc: dict[str, Any] = sweep.model_dump(mode="json")
@@ -660,14 +659,31 @@ def verify_sweep(argv: list[str] | None = None) -> int:
     return run(call)
 
 
-def _holds_open_advisory_finding(services: Any, repository_id: uuid.UUID, advisory_id: Any) -> bool:
-    """Whether the repository has an open finding Core links to the advisory: a filed match,
-    whatever its impact row says."""
-    wanted = FindingFilter(repository_id=repository_id, open=True)
-    return any(
-        view.finding.advisory_id == advisory_id
-        for view in every_item(lambda p: services.findings.list(wanted, p))
-    )
+def _holding_open_advisory_findings(
+    services: Any, candidates: dict[uuid.UUID, Repository], impact: ImpactExport
+) -> set[uuid.UUID]:
+    """The candidate repositories with an open finding Core links to the advisory: a filed
+    match, whatever its impact row says. The findings the export's rows name are read first,
+    in one call; only repositories none of those settle are read in full, in one batched
+    call for all of them, never one listing per repository."""
+    if not candidates:
+        return set()
+    named = {row.finding_id for row in impact.repos if row.finding_id is not None}
+    held = {
+        view.finding.repository_id
+        for view in (services.findings.list_by_ids(named) if named else [])
+        if view.finding.repository_id in candidates
+        and view.finding.advisory_id == impact.advisory_id
+        and view.is_open()
+    }
+    rest = [id_ for id_ in candidates if id_ not in held]
+    if rest:
+        held |= {
+            repository_id
+            for repository_id, views in services.findings.all_in(rest).items()
+            if any(v.finding.advisory_id == impact.advisory_id and v.is_open() for v in views)
+        }
+    return held
 
 
 def verify_prepare(argv: list[str] | None = None) -> int:

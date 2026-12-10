@@ -942,14 +942,80 @@ def test_a_report_package_url_location_is_never_a_file() -> None:
     )
 
 
-def test_a_report_purl_fills_only_the_package_it_names() -> None:
-    # qodo-for-traust-sci a4c08980 / qodo-code-review "Triage can dismiss the wrong package": a
-    # report naming `foo` with no version took `pkg:npm/bar@2.0.0`'s version, binding a row for a
-    # `foo@2.0.0` the report never stated
+def _purl_fill(record: dict[str, str], purl: str) -> tuple[dict[str, str], bool]:
+    """1b's input-C purl rule as the skill states it, with traust-core's `Purl` as the parser:
+    compare each field both state; agree -> fill the unset ones, disagree -> fill nothing and
+    flag the identity conflict."""
+    from traust_core.v1.models.purl import Purl
+
+    parsed = Purl.parse(purl)
+    stated = {
+        "module": parsed.package_id,
+        "ecosystem": parsed.ecosystem.value if parsed.ecosystem else "",
+        "installed_version": parsed.version or "",
+    }
+    if parsed.type in {"rpm", "deb", "apk"} and parsed.namespace:
+        stated["distribution"] = parsed.namespace
+    stated = {k: v for k, v in stated.items() if v}
+    if any(record.get(k) not in (None, v) for k, v in stated.items() if k != "distribution"):
+        return dict(record), True
+    return {**stated, **record}, False
+
+
+@pytest.mark.parametrize(
+    ("record", "purl", "filled", "conflict"),
+    [
+        # same package, no version stated: the purl's version fills it
+        (
+            {"module": "lodash", "ecosystem": "npm"},
+            "pkg:npm/lodash@4.17.20",
+            {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.20"},
+            False,
+        ),
+        # no module stated: the purl's package fills it
+        (
+            {"ecosystem": "npm"},
+            "pkg:npm/lodash@4.17.20",
+            {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.20"},
+            False,
+        ),
+        # no module, but another ecosystem: a conflict, nothing filled
+        ({"ecosystem": "pypi"}, "pkg:npm/lodash@4.17.20", {"ecosystem": "pypi"}, True),
+        # same package, another version: a conflict, the record's version stands alone
+        (
+            {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.21"},
+            "pkg:npm/lodash@4.17.20",
+            {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.21"},
+            True,
+        ),
+        # another package: a conflict, its version never reaches the record
+        ({"module": "foo"}, "pkg:npm/bar@2.0.0", {"module": "foo"}, True),
+        # a distro package: the namespace is the distribution, never part of the module
+        (
+            {"module": "libfoo"},
+            "pkg:rpm/distro-a/libfoo@1.2-3",
+            {
+                "module": "libfoo",
+                "ecosystem": "rpm",
+                "installed_version": "1.2-3",
+                "distribution": "distro-a",
+            },
+            False,
+        ),
+    ],
+    ids=["fills-version", "fills-module", "ecosystem-mismatch", "version-mismatch", "other", "rpm"],
+)
+def test_a_report_purl_fills_only_the_package_it_names(
+    record: dict[str, str], purl: str, filled: dict[str, str], conflict: bool
+) -> None:
+    # qodo-for-traust-sci a4c08980 / qodo-code-review "Triage can dismiss the wrong package" and
+    # "Purl fill rule test only pins wording": a report naming `foo` with no version took
+    # `pkg:npm/bar@2.0.0`'s version. Each case the rule decides, with Core's purl parser
+    assert _purl_fill(record, purl) == (filled, conflict)
     normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
-    assert "and only when it names the record's package: its module (and its ecosystem" in (
-        normalize
-    )
-    assert "A purl naming another package fills nothing and sets `identity_conflict: true`" in (
-        normalize
+    assert "every field both state must agree (the module by 1b's package identity" in normalize
+    assert "a record that names no module takes the purl's package" in normalize
+    assert (
+        "(another package, another ecosystem, another version): it fills nothing and sets "
+        "`identity_conflict: true`" in normalize
     )
