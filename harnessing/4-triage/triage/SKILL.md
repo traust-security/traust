@@ -541,6 +541,14 @@ canonical):
 | `preconditions` | `requirements`, `assumptions`                            |
 | `recommendation`| `fix`, `remediation`, `mitigation`                       |
 
+**A package URL is never a file.** When `file` would come from a `path`
+(a `locations[]` entry's included) that is a package URL (`pkg:`), skip
+it and take the first location that isn't one, as 1b does for A/B/D; a
+record whose every location is a package URL leaves `file` unset and is
+**package-only**. Such a location is the package: parsed by 1b's purl
+rules, it fills `dependency.module`, `.installed_version`, `.ecosystem`
+and `distribution` only where the record's own fields leave them unset.
+
 Input (C) never reads `stated`. A record carrying one is a Core prepared
 item converted to the report shape; prepared items are triaged in
 `--prepared-input` mode (input D), where 1b reads every bound row. Here
@@ -875,15 +883,21 @@ Cluster findings where all of:
 - same `category` (case-insensitive, punctuation stripped), AND
 - `line` numbers within 10 of each other. Both-missing matches; one-side-
   missing does NOT (a line-less record must not absorb a located one), AND
-- the same `advisory` id, when either finding names one (two CVEs on one
-  `go.mod` line are two findings), AND
-- when either finding is advisory-backed, the rest of its package
-  identity (1b): canonical ecosystem, `dependency.module` and
-  `dependency.installed_version` established on both and equal, and, for
+- the same advisory, when either finding names one: both carry Core's
+  advisory record (`finding.advisory_id`) and the two are equal, or both
+  name the same published id (`dependency.advisory`, or `occurrence.rule`
+  when it is an advisory id). One finding's advisory never matches
+  another's missing one, and two CVEs on one `go.mod` line are two
+  findings, AND
+- when either finding is advisory-backed, its advisory and package
+  identity (1b): the advisory (as above), canonical ecosystem, `dependency.module`
+  and `dependency.installed_version` established on both and equal, and, for
   a distro package, `distribution`, established on both and equal. Two
   modules a few lines apart in one manifest, or one package from two
   distributions, are two findings, and an advisory-backed finding whose
-  package can't be compared merges with none, AND
+  advisory or package can't be compared (an advisory-backed record that
+  names neither a Core advisory record nor a published id, say) merges
+  with none, AND
 - the same `dependency.fork` (absent counts as false): a fork and an
   imported copy of one package are two findings with different fixes
   (traust-contracts#215), never duplicates. Compare the working-state
@@ -979,8 +993,8 @@ yourself, whatever the subagent returned: a member whose working-state
 `fork` differs from the canonical's is split out of the group and stays a
 candidate. Enforce 2a's advisory and package identity yourself too:
 when the canonical or a member is advisory-backed, the member stays in
-the group only when its advisory, canonical ecosystem, module and
-installed version, and (a distro package) its distribution, are
+the group only when its advisory (2a's rule), canonical ecosystem, module
+and installed version, and (a distro package) its distribution, are
 established on both and equal to the canonical's. Any other member is
 split out and stays a candidate.
 

@@ -27,12 +27,7 @@ AUDITS = {
     name: (HARNESSING_DIR / "3-audit" / name / "SKILL.md").read_text(encoding="utf-8")
     for name in ("secure-code-audit", "secure-container-audit", "secure-rpm-audit")
 }
-# the pinned traust-core's match block carries the contract's gap only once it pins
-# traust-contracts#213 and the Core report-checks PR
-CORE_CARRIES_GAP = "gap" in MatchDependency.model_fields
-# ...and the fork marker once it pins traust-contracts#215
-CORE_CARRIES_FORK = "fork" in DependencyProvenance.model_fields
-# ...and the prepared item's own fork marker once it pins traust-core#592
+# the prepared item's own fork marker arrives once traust re-pins to traust-core#592
 CORE_ITEM_CARRIES_FORK = "fork" in TriageItem.model_fields
 
 
@@ -115,12 +110,6 @@ def test_the_report_structure_triage_row_keeps_an_undetermined_filing() -> None:
     assert "unless the finding's `dependency.gap` is `undetermined`" in severity
 
 
-@pytest.mark.xfail(
-    not CORE_CARRIES_GAP,
-    strict=True,
-    reason="waits for the traust-core re-pin (contracts#213 + the Core report-checks PR): "
-    "the pinned MatchDependency has no gap",
-)
 def test_the_adjudication_keeps_the_gap_inside_the_dependency_block() -> None:
     from traust_core.v1.models.dependencies import (
         MatchAdjudication,
@@ -234,12 +223,6 @@ UNDETERMINED = {
 }
 
 
-@pytest.mark.xfail(
-    not CORE_CARRIES_GAP,
-    strict=True,
-    reason="waits for the traust-core re-pin (contracts#213 + the Core report-checks PR): "
-    "the pinned report schema has no advisory_backed or dependency.gap",
-)
 def test_a_report_filing_an_undetermined_match_validates() -> None:
     # cfb1cc54: what the skills now write must pass the canonical schema once re-pinned
     from traust_core.v1.contracts import schema_errors
@@ -248,11 +231,6 @@ def test_a_report_filing_an_undetermined_match_validates() -> None:
     assert [m for _, m in schema_errors("report", report)] == []
 
 
-@pytest.mark.xfail(
-    not CORE_CARRIES_GAP,
-    strict=True,
-    reason="waits for the traust-core re-pin (contracts#213 + the Core report-checks PR)",
-)
 def test_a_vuln_scan_filing_an_undetermined_match_validates() -> None:
     from traust_core.v1.contracts import schema_errors
 
@@ -263,12 +241,6 @@ def test_a_vuln_scan_filing_an_undetermined_match_validates() -> None:
     assert [m for _, m in schema_errors("vuln-findings", doc)] == []
 
 
-@pytest.mark.xfail(
-    not CORE_CARRIES_GAP,
-    strict=True,
-    reason="waits for the traust-core re-pin (the Core report-checks PR's adjudicator writes "
-    "dependency.gap)",
-)
 def test_the_real_adjudicator_files_an_unsettled_out_of_range_match_with_its_gap(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -360,11 +332,6 @@ def test_triage_reads_the_gap_from_a_prepared_item() -> None:
     assert "A non-null `stated` with no undetermined entry is a known absence" in normalize
 
 
-@pytest.mark.xfail(
-    not CORE_CARRIES_GAP,
-    strict=True,
-    reason="waits for the traust-core re-pin to #582, whose prepared triage items carry the gap",
-)
 def test_cores_prepared_triage_item_carries_the_gap_the_skill_reads() -> None:
     # the shape the triage skill names must be the one Core's prepared item has:
     # items[].stated, None or a tuple of rows, each with advisory_backed and dependency.gap
@@ -428,11 +395,6 @@ def test_the_report_structure_marker_covers_fork_advisory_lag() -> None:
     assert "fork advisory-lag pre-scan" in row
 
 
-@pytest.mark.xfail(
-    not (CORE_CARRIES_GAP and CORE_CARRIES_FORK),
-    strict=True,
-    reason="waits for the traust-core re-pin: no advisory_backed (#213) or dependency.fork (#215)",
-)
 def test_a_fork_advisory_lag_finding_validates() -> None:
     from traust_core.v1.contracts import schema_errors
 
@@ -449,11 +411,6 @@ def test_a_fork_advisory_lag_finding_validates() -> None:
     assert [m for _, m in schema_errors("report", report)] == []
 
 
-@pytest.mark.xfail(
-    not CORE_CARRIES_GAP,
-    strict=True,
-    reason="waits for the traust-core re-pin to #582, whose prepared triage items carry the gap",
-)
 def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) -> None:
     # Qodo 24387a7c / d8b80696: the gap must survive recording and `triage prepare`, the path
     # prepared triage actually reads, for EVERY row bound to the finding. Two report rows at
@@ -595,11 +552,6 @@ def test_the_fork_lag_pre_scan_emits_each_findings_dependency_block() -> None:
         )
 
 
-@pytest.mark.xfail(
-    not CORE_CARRIES_FORK,
-    strict=True,
-    reason="waits for the traust-core re-pin to traust-contracts#215: no dependency.fork",
-)
 def test_the_fork_lag_block_validates_as_a_finding_dependency() -> None:
     from traust_core.v1.contracts import schema_errors
 
@@ -700,14 +652,6 @@ def test_the_report_structure_names_the_fork_marker() -> None:
     assert "never eliminated as `not_imported`" in row
 
 
-@pytest.mark.xfail(
-    not (CORE_CARRIES_FORK and CORE_CARRIES_GAP),
-    strict=True,
-    reason=(
-        "waits for a traust-core pin carrying traust-contracts#213 and #215 (the report carries "
-        "advisory_backed and the fork) and #582 (its stated rows carry each row's dependency)"
-    ),
-)
 def test_a_recorded_fork_prepares_with_its_marker(tmp_path: Path) -> None:
     # 2e631837 / qodo-code-review "Tests miss dropped fork markers": the marker must survive
     # recording and `triage prepare`, in either place the skill reads it
@@ -1605,15 +1549,15 @@ def test_an_advisory_backed_package_merges_only_when_compared_on_both_sides() ->
     # stated an ecosystem, so similar descriptions could drop a distinct package claim
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
-        "the member stays in the group only when its advisory, canonical ecosystem, module and "
-        "installed version, and (a distro package) its distribution, are established on both and "
-        "equal to the canonical's" in dedupe
+        "the member stays in the group only when its advisory (2a's rule), canonical ecosystem, "
+        "module and installed version, and (a distro package) its distribution, are established "
+        "on both and equal to the canonical's" in dedupe
     )
     assert (
         "`dependency.installed_version` established on both and equal, and, for a distro "
         "package, `distribution`, established on both and equal" in dedupe
     )
-    assert "an advisory-backed finding whose package can't be compared merges with none" in dedupe
+    assert "an advisory-backed finding whose advisory or package can't be compared" in dedupe
     assert "each equal wherever either finding states it" not in dedupe
 
 
@@ -1641,3 +1585,102 @@ def test_every_adjudicator_copy_keeps_the_tools_purl() -> None:
         AUDITS["secure-container-audit"]
     )
     assert "plus grype's `purl` for the match" in _flat(AUDITS["secure-code-audit"])
+
+
+def test_the_pinned_core_carries_the_filing_contract() -> None:
+    # qodo-for-traust-sci 3991816d / qodo-code-review "Tests allow the old filing contract": the
+    # re-pin is the floor, so a Core without the gap, the stated rows or the report's marker fails
+    # here instead of turning the contract checks into expected failures
+    from traust_core.v1.models.findings import TriageItem
+
+    assert "gap" in MatchDependency.model_fields
+    assert "gap" in DependencyProvenance.model_fields
+    assert "stated" in TriageItem.model_fields
+
+
+# --- Qodo round at c0b65279 (traust#519) ------------------------------------------------------
+
+
+def test_advisory_backed_findings_merge_only_on_a_named_advisory() -> None:
+    # qodo-for-traust-sci 3f5a8694 / qodo-code-review "Triage can merge unidentified advisories":
+    # two advisory-backed records naming the same package but no advisory id merged in 2a
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert (
+        "the advisory (as above), canonical ecosystem, `dependency.module` and "
+        "`dependency.installed_version` established on both and equal" in dedupe
+    )
+    assert (
+        "an advisory-backed record that names neither a Core advisory record nor a published id"
+        in dedupe
+    )
+
+
+def test_vuln_scan_compares_the_adjudicated_ecosystem_in_canonical_form() -> None:
+    # qodo-for-traust-sci 8c44a953: an OSV candidate's `PyPI` never took a `pypi` result
+    scan = _flat(VULN_SCAN)
+    assert "Compare the ecosystem in its canonical form" in scan
+    assert "so an OSV candidate's `PyPI` takes a `pypi` result" in scan
+    assert "`ecosystem` (canonical form, item 1b)" in scan
+
+
+def test_vuln_scan_keeps_the_purl_on_a_cleared_match() -> None:
+    # qodo-for-traust-sci 31f10b6e / qodo-code-review "Cleared matches lose their distribution"
+    scan = _flat(VULN_SCAN)
+    assert (
+        "and add the candidate's `purl` to its block when the scanner gave one (for a distro "
+        "package, the only record of which distribution was cleared)" in scan
+    )
+
+
+def test_vuln_scan_reads_the_baselines_advisory_and_package_identity() -> None:
+    # qodo-for-traust-sci 526648f3 / qodo-code-review "Scans refile known advisory findings":
+    # the baseline table held no package identity, so the key never matched a known advisory
+    scan = _flat(VULN_SCAN)
+    assert "and for an advisory finding its advisory and package identity) into a **baseline" in (
+        scan
+    )
+    assert "comes from a `pkg:` location parsed as `/triage` 1b parses one, never from the" in scan
+    assert "A baseline finding's key is the advisory and package identity Step 1 read" in scan
+
+
+def test_the_impact_filter_help_names_what_it_keeps(capsys: pytest.CaptureFixture[str]) -> None:
+    # qodo-code-review "Sweep help understates the worklist": the help still said
+    # affected/likely_affected only
+    from traust.cli import remediation
+
+    with pytest.raises(SystemExit):
+        remediation.verify_sweep(["--help"])
+    help_text = _flat(capsys.readouterr().out)
+    assert "affected/likely_affected" not in help_text
+    assert "an open Core finding for the advisory" in help_text
+    verify = _flat(
+        (HARNESSING_DIR / "8-verify" / "verify-remediation" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "any row other than `version_not_in_range` or `not_imported`, or an open Core" in verify
+    reference = _flat((HARNESS_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8"))
+    assert "retaining repositories with an affected/likely row" not in reference
+
+
+def test_two_native_advisories_never_merge_on_a_missing_published_id() -> None:
+    # qodo-for-traust-sci 2532e867: 2a compared only the published id, so two prepared findings
+    # with different `finding.advisory_id` records and no published id could merge
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert (
+        "both carry Core's advisory record (`finding.advisory_id`) and the two are equal, or both "
+        "name the same published id" in dedupe
+    )
+    assert "One finding's advisory never matches another's missing one" in dedupe
+    assert "the member stays in the group only when its advisory (2a's rule)" in dedupe
+
+
+def test_a_report_package_url_location_is_never_a_file() -> None:
+    # qodo-for-traust-sci 800ebcb2: input C mapped `locations[0].path` to `file` even when it was a
+    # package URL, so a container audit's dependency findings entered source-path resolution
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "**A package URL is never a file.**" in normalize
+    assert (
+        "a record whose every location is a package URL leaves `file` unset and is "
+        "**package-only**" in normalize
+    )
