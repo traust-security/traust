@@ -804,9 +804,9 @@ def test_an_advisory_backed_package_merges_only_when_compared_on_both_sides() ->
     # stated an ecosystem, so similar descriptions could drop a distinct package claim
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
-        "the member stays in the group only when its advisory, canonical ecosystem, module and "
-        "installed version, and (a distro package) its distribution, are established on both and "
-        "equal to the canonical's" in dedupe
+        "the member stays in the group only when its advisory (2a's rule), canonical ecosystem, "
+        "module and installed version, and (a distro package) its distribution, are established "
+        "on both and equal to the canonical's" in dedupe
     )
     assert (
         "`dependency.installed_version` established on both and equal, and, for a distro "
@@ -862,10 +862,13 @@ def test_advisory_backed_findings_merge_only_on_a_named_advisory() -> None:
     # two advisory-backed records naming the same package but no advisory id merged in 2a
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
-        "the advisory id, canonical ecosystem, `dependency.module` and "
+        "the advisory (as above), canonical ecosystem, `dependency.module` and "
         "`dependency.installed_version` established on both and equal" in dedupe
     )
-    assert "an advisory-backed record that names no advisory id, say) merges with none" in dedupe
+    assert (
+        "an advisory-backed record that names neither a Core advisory record nor a published id"
+        in dedupe
+    )
 
 
 def test_vuln_scan_compares_the_adjudicated_ecosystem_in_canonical_form() -> None:
@@ -914,3 +917,26 @@ def test_the_impact_filter_help_names_what_it_keeps(capsys: pytest.CaptureFixtur
     assert "any row other than `version_not_in_range` or `not_imported`, or an open Core" in verify
     reference = _flat((HARNESS_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8"))
     assert "retaining repositories with an affected/likely row" not in reference
+
+
+def test_two_native_advisories_never_merge_on_a_missing_published_id() -> None:
+    # qodo-for-traust-sci 2532e867: 2a compared only the published id, so two prepared findings
+    # with different `finding.advisory_id` records and no published id could merge
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert (
+        "both carry Core's advisory record (`finding.advisory_id`) and the two are equal, or both "
+        "name the same published id" in dedupe
+    )
+    assert "One finding's advisory never matches another's missing one" in dedupe
+    assert "the member stays in the group only when its advisory (2a's rule)" in dedupe
+
+
+def test_a_report_package_url_location_is_never_a_file() -> None:
+    # qodo-for-traust-sci 800ebcb2: input C mapped `locations[0].path` to `file` even when it was a
+    # package URL, so a container audit's dependency findings entered source-path resolution
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "**A package URL is never a file.**" in normalize
+    assert (
+        "a record whose every location is a package URL leaves `file` unset and is "
+        "**package-only**" in normalize
+    )
