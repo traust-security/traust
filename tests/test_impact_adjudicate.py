@@ -421,3 +421,77 @@ def test_two_eliminations_of_one_advisory_keep_every_alias() -> None:
     assert doc["not_affected_aliases"] == {
         "CVE-2026-0001": ["GHSA-aaaa-aaaa-aaaa", "GHSA-bbbb-bbbb-bbbb"]
     }
+
+
+def failed_osv(tmp_path: Path) -> Path:
+    """`traust adapters osv` over a lockfile-less checkout: the run found nothing to scan."""
+    path = tmp_path / "osv-failed.json"
+    failure = {"status": "coverage_unknown", "detail": "no package source (exit 128)"}
+    path.write_text(
+        json.dumps({"metadata": {"status": "failed", "failure": failure}, "candidates": []})
+    )
+    return path
+
+
+def grype(tmp_path: Path, version: str) -> Path:
+    path = tmp_path / "grype.json"
+    match = {
+        "vulnerability": {"id": LODASH.identifier},
+        "artifact": {"purl": f"pkg:npm/lodash@{version}"},
+    }
+    path.write_text(json.dumps({"matches": [match]}))
+    return path
+
+
+def test_a_failed_osv_scan_is_a_coverage_gap_and_the_other_scanners_are_still_filed(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    rc, doc = adjudicate(
+        home, "--osv", str(failed_osv(tmp_path)), "--grype", str(grype(tmp_path, "4.17.20"))
+    )
+    assert rc == 3  # never clean, never refused
+    [finding] = doc["findings"]
+    assert finding["scanners"] == ["sbom-grype"] and finding["unverified"] is True
+    [gap] = doc["coverage_gaps"]
+    assert set(gap) == {"tool", "system", "reason"}  # the report's coverage_gaps entry
+    assert gap["tool"] == "osv-scanner" and gap["reason"].startswith("coverage_unknown: ")
+    assert doc["scanner_gaps"] == [
+        {"scanner": "osv-scanner", "gap": "coverage_unknown", "failure": "coverage_unknown"}
+    ]
+
+
+def test_a_failed_osv_scan_alone_is_its_gap_never_zero_findings(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    rc, doc = adjudicate(home, "--read-only", "--osv", str(failed_osv(tmp_path)))
+    assert (rc, doc["findings"], len(doc["coverage_gaps"])) == (3, [], 1)
+    rc, clean = adjudicate(home, "--read-only", "--osv", str(osv(tmp_path, candidate("4.17.20"))))
+    assert (rc, clean["coverage_gaps"], clean["scanner_gaps"]) == (0, [], [])
+
+
+def test_a_scanner_gap_beside_analyses_that_all_ran_is_a_complete_usable_output(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)
+    out = tmp_path / "adjudication.json"
+    rc, _ = adjudicate(
+        home,
+        "--osv",
+        str(failed_osv(tmp_path)),
+        "--grype",
+        str(grype(tmp_path, "4.17.20")),
+        "--analyze",
+        "-o",
+        str(out),
+    )
+    doc = json.loads(out.read_text())
+    assert (rc, doc["status"]) == (3, "complete")  # every analysis ran; the OSV input didn't
+    assert doc["analyzed"] == [{"advisory": LODASH.identifier, "status": "1 recorded"}]
+    [finding] = doc["findings"]
+    assert finding["scanners"] == ["sbom-grype"]
+    assert [g["tool"] for g in doc["coverage_gaps"]] == ["osv-scanner"]

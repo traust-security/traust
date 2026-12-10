@@ -47,6 +47,7 @@ For security engineers triaging findings, verifying exploitability, and tracking
 | [vulnerability-feeds.md](vulnerability-feeds.md) | Which feed's CVSS a finding shows: the source precedence (NIST > GitHub > CNA > ADP > Red Hat > scanner) and how a score is resolved |
 | [reachability.md](reachability.md) | Reachability engines, what each may conclude, and per-language coverage |
 | [adversarial-content-doctrine.md](adversarial-content-doctrine.md) | The standing rule for any agent reading content it did not write (prompt-injection defence) |
+| [prepared-input.md](prepared-input.md) | How `/remediate-finding` and `/verify-remediation` read the input Core prepared for them (`--prepared-input`) |
 
 ---
 

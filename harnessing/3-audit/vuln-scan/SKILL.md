@@ -299,7 +299,10 @@ Dedupe candidates against each cluster's `baseline` rows by
 fingerprint **AND** by fuzzy title/path match — fingerprints are
 unstable across runs (median overlap 0.14, measured), so a fingerprint
 miss is never evidence of novelty; same file + same weakness class at
-or near the same lines is still **known, not new** (Step 3's rule).
+or near the same lines is still **known, not new** (Step 3's rule). An
+advisory-backed candidate is the exception: it is known only on Step 3's
+correlation key, so a second advisory matched against a baseline
+finding's manifest line is new.
 This mode never *removes* a baseline finding — checking whether
 baseline findings are fixed is `/verify-remediation`'s job; diff mode
 only adds candidates and emits the coverage diff.
@@ -586,7 +589,8 @@ DO NOT REPORT (common false positives — skip even if technically present):
 
 {if a baseline audit was found: "ALREADY IN THE BASELINE AUDIT (do not
 re-report; finding something ADJACENT to one of these is reportable, the
-same issue at the same site is not):" followed by one line per baseline
+same issue at the same site is not; a different advisory, or another
+package, on the same manifest line is a different issue):" followed by one line per baseline
 finding in your focus area: "{id}: {title} ({file}:{lines})"}
 
 For each finding you DO report, trace: where does the untrusted input
@@ -716,7 +720,9 @@ single <finding> with category=none and a one-line note of what you covered.
    **Advisory-backed candidates match only on the correlation key**, in
    items 2 and 3 alike ([Correlate before
    filing](../../../docs/report-structure.md#dependency-and-advisory-findings-affected-or-not-affected)):
-   the advisory (or an alias item 1b's result names), `ecosystem`,
+   the advisory (or an alias: one item 1b's result names, or one in the
+   OSV pre-scan candidate's own `aliases`, so the key holds when item 1b
+   was skipped), `ecosystem`,
    `module`, `installed_version`, `dependency.fork` (absent is false) and,
    for a distro package (rpm, deb, apk), the distribution, its `purl`
    namespace. Each is stated by both and equal; a distro package without a

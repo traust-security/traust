@@ -672,12 +672,12 @@ def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
         dedupe
     )
     assert (
-        "same advisory, ecosystem, module, installed version, distribution (a distro package) "
+        "same advisory, ecosystem, module, installed version, (a distro package) distribution "
         "and working-state fork" in dedupe
     )
     assert "or a fork (fork: true) with an imported-package finding (fork: false)" in dedupe
     package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
-    assert "and the same working-state `fork` (1b, after 1c's fork check)" in package_only
+    assert "needs the same working-state `fork` (1b, after 1c's fork check)" in package_only
 
 
 def test_triage_reads_the_fork_marker_from_reports_and_prepared_items() -> None:
@@ -701,11 +701,11 @@ def test_the_report_structure_names_the_fork_marker() -> None:
 
 
 @pytest.mark.xfail(
-    not (CORE_CARRIES_FORK and CORE_ITEM_CARRIES_FORK and CORE_CARRIES_GAP),
+    not (CORE_CARRIES_FORK and CORE_CARRIES_GAP),
     strict=True,
     reason=(
-        "waits for the traust-core re-pin to traust-contracts#213 and #215 (the report carries "
-        "advisory_backed and the fork), #582 and Core's fork identity (#592)"
+        "waits for a traust-core pin carrying traust-contracts#213 and #215 (the report carries "
+        "advisory_backed and the fork) and #582 (its stated rows carry each row's dependency)"
     ),
 )
 def test_a_recorded_fork_prepares_with_its_marker(tmp_path: Path) -> None:
@@ -1456,7 +1456,7 @@ def test_triage_keeps_two_distributions_packages_apart() -> None:
     assert "two CVEs on one `go.mod` line are two findings" in dedupe
     assert "whose `distribution` is too" in dedupe  # the undetermined gap's identity
     assert "reaches a member of another package, distribution or version" in dedupe  # unknown gap
-    assert "Enforce 2a's advisory and package identity the same way" in dedupe  # 2b
+    assert "Enforce 2a's advisory and package identity yourself too" in dedupe  # 2b
     impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
     assert "one distribution's answer never decides another's package" in impact
 
@@ -1555,3 +1555,89 @@ def test_an_advisory_and_its_alias_on_one_package_are_one_adjudicated_finding(
     [finding] = doc["findings"]  # one result, whichever name it displays
     names = {finding["dependency"]["advisory"], *finding["aliases"]}
     assert {LODASH.identifier, alias} <= names
+
+
+# --- Qodo round at e35853e1 (traust#501) ------------------------------------------------------
+
+
+def test_a_distro_package_is_known_by_its_purl_and_binds_no_row() -> None:
+    # qodo-for-traust-sci 12fcc4ee: a report naming `pkg:rpm/distro-a/libfoo` with no ecosystem
+    # left `ecosystem_key` unset, so 2f's distro exclusion missed it and a distribution-blind
+    # row could refute it. A purl's distro type alone makes it a distro package
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert (
+        "A finding is a **distro package** when its `ecosystem_key` is `rpm`, `deb` or `apk`, or "
+        "any package URL it carries" in normalize
+    )
+    assert "whether or not an ecosystem was supplied" in normalize
+    impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
+    assert (
+        "a distro package (1b's package identity: its `ecosystem_key` or any purl it carries "
+        "names `rpm`, `deb` or `apk`) binds no row" in impact
+    )
+    assert "a finding whose `ecosystem_key` is `rpm`, `deb` or `apk` binds no row" not in impact
+
+
+def test_vuln_scan_correlates_on_the_scanners_own_aliases() -> None:
+    # qodo-for-traust-sci 5c6d0a17: with item 1b skipped (Core doesn't hold the commit), a
+    # candidate named by its GHSA and one by its CVE alias reached the report twice
+    scan = _flat(VULN_SCAN)
+    assert (
+        "or one in the OSV pre-scan candidate's own `aliases`, so the key holds when item 1b"
+        in (scan)
+    )
+
+
+def test_a_distribution_blind_result_lends_no_impact_evidence() -> None:
+    # qodo-for-traust-sci 96cd61d6: copying the result's block put one row's classification
+    # and impact artifact under two distributions' purls
+    rule = _flat(REPORT_STRUCTURE)
+    assert "Its block is that match's own tool data" in rule
+    assert (
+        "never the result's `classification`, `evidence_level`, `impact_artifact` or `gap`" in rule
+    )
+    assert "file each distribution's match as its own finding at the published score" in rule
+    assert "with the result's block and that distribution's `purl`" not in rule
+
+
+def test_an_advisory_backed_package_merges_only_when_compared_on_both_sides() -> None:
+    # qodo-for-traust-sci 9803e53e: 2b's post-check accepted a group when neither candidate
+    # stated an ecosystem, so similar descriptions could drop a distinct package claim
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert (
+        "the member stays in the group only when its advisory, canonical ecosystem, module and "
+        "installed version, and (a distro package) its distribution, are established on both and "
+        "equal to the canonical's" in dedupe
+    )
+    assert (
+        "`dependency.installed_version` established on both and equal, and, for a distro "
+        "package, `distribution`, established on both and equal" in dedupe
+    )
+    assert "an advisory-backed finding whose package can't be compared merges with none" in dedupe
+    assert "each equal wherever either finding states it" not in dedupe
+
+
+def test_diff_mode_never_treats_a_second_advisory_on_a_baseline_line_as_known() -> None:
+    # qodo-for-traust-sci b1684153: diff mode's weakness-class dedupe ran before Step 3's key, so
+    # a new advisory on a baseline finding's manifest line could be dropped as known
+    diff = _flat(_section(VULN_SCAN, "### Dedupe against the baseline"))
+    assert "An advisory-backed candidate is the exception: it is known only on Step 3's" in diff
+    assert "a second advisory matched against a baseline finding's manifest line is new" in diff
+    brief = _flat(VULN_SCAN)
+    assert "a different advisory, or another package, on the same manifest line is a different" in (
+        brief
+    )
+
+
+def test_every_adjudicator_copy_keeps_the_tools_purl() -> None:
+    # qodo-code-review "Audit copies can lose the distribution": the verbatim-copy rule dropped
+    # the only record of a single distro package's distribution
+    rule = _flat(REPORT_STRUCTURE)
+    assert (
+        "add the matched tool's `purl` to each copied block, finding and `not_affected` entry "
+        "alike, whenever the tool gave one" in rule
+    )
+    assert "plus the matched tool's `purl`: for an OS package the only record of its" in _flat(
+        AUDITS["secure-container-audit"]
+    )
+    assert "plus grype's `purl` for the match" in _flat(AUDITS["secure-code-audit"])

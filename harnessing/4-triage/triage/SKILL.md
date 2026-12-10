@@ -570,8 +570,11 @@ same form.
 package, it compares the module in traust-core's stored spelling
 (`stored_name`: a `pypi` name with each run of `-`, `_` and `.` read as
 `-` and lower-cased, an `npm` name lower-cased, every other ecosystem's as
-written) and, for a distro package (`ecosystem_key` `rpm`, `deb` or
-`apk`), its `distribution`. A distro package's distribution is established
+written) and, for a distro package, its `distribution`. A finding is a
+**distro package** when its `ecosystem_key` is `rpm`, `deb` or `apk`, or
+any package URL it carries (a location, a `stated` entry's or the
+record's `dependency.purl`, a top-level `purl`) has one of those types,
+whether or not an ecosystem was supplied. A distro package's distribution is established
 only from a purl namespace (1b); 2a and 2b merge two distro packages only
 when both distributions are established and equal, so one without it
 merges with none. An impact row names no distribution, so 2f binds no row
@@ -831,14 +834,14 @@ its bound impact row are the evidence. Through every phase:
 - **2a:** it is clustered only with other package-only findings of the
   same advisory, canonical ecosystem (1b's `ecosystem_key`),
   `dependency.module` and `dependency.installed_version`, all four
-  established and equal (the module in its stored spelling, 1b), the same
-  `distribution` for a distro package (established on both: two
-  distributions' copies of one package never merge), and the same
-  working-state `fork` (1b, after
-  1c's fork check), never the raw `dependency.fork` marker: a pre-marker
-  fork report 1c corroborated carries no marker but is a fork, and it never
-  merges with an imported copy of the same package. File and line are
-  never compared. A `PyPI` report and a `pypi` one name the same
+  established and equal (the module in its stored spelling, 1b), and,
+  for a distro package (1b), the same `distribution`, established on
+  both: two distributions' copies of one package never merge. It also
+  needs the same working-state `fork` (1b, after 1c's fork check), never
+  the raw `dependency.fork` marker: a pre-marker fork report 1c
+  corroborated carries no marker but is a fork, and it never merges with
+  an imported copy of the same package. File and line are never
+  compared. A `PyPI` report and a `pypi` one name the same
   ecosystem; an unrecognized one is not established.
   Distinct packages, distributions or versions under one advisory keep
   separate verdicts.
@@ -876,10 +879,11 @@ Cluster findings where all of:
   `go.mod` line are two findings), AND
 - when either finding is advisory-backed, the rest of its package
   identity (1b): canonical ecosystem, `dependency.module` and
-  `dependency.installed_version`, each equal wherever either finding
-  states it, and, for a distro package, `distribution`, established on
-  both and equal. Two modules a few lines apart in one manifest, or one
-  package from two distributions, are two findings, AND
+  `dependency.installed_version` established on both and equal, and, for
+  a distro package, `distribution`, established on both and equal. Two
+  modules a few lines apart in one manifest, or one package from two
+  distributions, are two findings, and an advisory-backed finding whose
+  package can't be compared merges with none, AND
 - the same `dependency.fork` (absent counts as false): a fork and an
   imported copy of one package are two findings with different fixes
   (traust-contracts#215), never duplicates. Compare the working-state
@@ -887,10 +891,11 @@ Cluster findings where all of:
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
-advisory, ecosystem, module, installed version, distribution (a distro
-package) and working-state fork. Wherever this phase (2a and 2b) compares
-an ecosystem, it compares 1b's canonical `ecosystem_key`, never the
-supplied spelling, and a module or distribution by 1b's package identity.
+advisory, ecosystem, module, installed version, (a distro package)
+distribution and working-state fork. Wherever this phase (2a and 2b)
+compares an ecosystem, it compares 1b's canonical `ecosystem_key`, never
+the supplied spelling, and a module or distribution by 1b's package
+identity.
 
 Within each cluster, the canonical is the record with the fewest
 `missing_fields`; ties break to lowest `id`. Every other member gets
@@ -914,9 +919,9 @@ unknown`, or no `gap_status` on a prepared finding) follows the
 undetermined gap's identity rule: it merges only with findings whose
 advisory, ecosystem, module, installed version, working-state fork and (a
 distro package) distribution are established and equal to its own, and
-the canonical then carries `gap_status: unknown`. So the unknown gap never
-reaches a member of another package, distribution or version, and a merge
-never lets a row refute the member whose gap nobody established. (A finding that isn't advisory-backed binds no impact row,
+the canonical then carries `gap_status: unknown`. So the unknown gap
+never reaches a member of another package, distribution or version, and a
+merge never lets a row refute the member whose gap nobody established. (A finding that isn't advisory-backed binds no impact row,
 so its gap status never limits its merges.) A finding whose identity
 can't be compared stays out of that cluster, so a merge never drops the
 gap that keeps Phase 3c from refuting the match.
@@ -972,12 +977,12 @@ alike: split a member out of a group it can't join, and move a member's
 gap (or its `gap_status: unknown`) onto the canonical. Enforce the fork boundary
 yourself, whatever the subagent returned: a member whose working-state
 `fork` differs from the canonical's is split out of the group and stays a
-candidate. Enforce 2a's advisory and package identity the same way: when
-the canonical or a member is advisory-backed, a member whose advisory,
-canonical ecosystem, module or installed version differs from the
-canonical's wherever either states it, or (a distro package) whose
-distribution isn't established on both and equal, is split out and stays
-a candidate.
+candidate. Enforce 2a's advisory and package identity yourself too:
+when the canonical or a member is advisory-backed, the member stays in
+the group only when its advisory, canonical ecosystem, module and
+installed version, and (a distro package) its distribution, are
+established on both and equal to the canonical's. Any other member is
+split out and stays a candidate.
 
 Carry forward `candidates[]` = the surviving canonicals.
 
@@ -1138,8 +1143,9 @@ If the artifact exists:
    report's `Go` binds a `go` row, and an unrecognized ecosystem isn't
    established, so its rows stay annotations. The module compares by 1b's
    package identity (its stored spelling). A row names no distribution, so
-   a finding whose `ecosystem_key` is `rpm`, `deb` or `apk` binds no row:
-   one distribution's answer never decides another's package. The advisory is established by `finding.advisory_id` equal to
+   a distro package (1b's package identity: its `ecosystem_key` or any
+   purl it carries names `rpm`, `deb` or `apk`) binds no row: one
+   distribution's answer never decides another's package. The advisory is established by `finding.advisory_id` equal to
    the row's `advisory_id` (the same Core record), or by
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or

@@ -237,15 +237,28 @@ For each crasher:
    with `{"producer": "fuzz", "current": "<the finding's vector, or the
    selected authority's>", "advisory": true|false, "metrics": [{"metric",
    "value", "rationale", "evidence": [<fuzz_reproducer>]}]}`. On exit 0, set
-   the crasher's `challenged_vector` to the output verbatim; on exit 1
-   propose nothing. A crasher that mints a new finding (no `finding_id`)
-   carries none. The block holds no score, and the crasher states no
-   severity for it: `severity_proposal`, which the contract requires, stays
-   the calculator band of the vector being challenged (`reporting rate-cvss
-   --vector`), never the proposal's. At recording, traust-core admits the
-   vector only when every metric cites this crasher and its reproducer's
-   digest, scores it with its calculator, applies a raise at once and holds
-   a lowering for a person's countersign (D17).
+   the crasher's `challenged_vector` to the output verbatim and **omit its
+   `severity_proposal`** (D24): the block holds no score, and a crasher
+   states no severity beside the vector traust-core scores (D16), neither
+   the proposal's band nor the challenged vector's. On exit 1 propose
+   nothing; the crasher then carries no `challenged_vector` and states its
+   `severity_proposal` like any other. A crasher that mints a new finding
+   (no `finding_id`) carries no challenged vector, so it always states
+   `severity_proposal`; the contract refuses a crasher with neither.
+
+   traust-core takes a crasher with no proposal only beside a vector it can
+   admit a challenge against: the confirmed finding's own reported vector,
+   or for an advisory-backed finding the selected authority's. A run whose
+   no-proposal crasher confirms a finding with no CVSS vector is refused
+   whole: Core records no assessment, finding or decision from any of its
+   crashers, and that finding keeps its severity (the repository and commit
+   a manual record registers first stay registered). Such a finding
+   has no `current` vector to challenge, so `reporting challenge-vector`
+   has nothing to build from: state the crasher's `severity_proposal`
+   instead. At recording, traust-core admits the vector only when every
+   metric cites this crasher and its reproducer's digest, scores it with its
+   calculator, applies a raise at once and holds a lowering for a person's
+   countersign (D17).
 
    A fuzz crasher is evidence class 1 because the triggering input is kept, so
    the claim is replayable. The converse is the part that gets misread: a
