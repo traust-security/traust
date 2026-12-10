@@ -668,7 +668,12 @@ def _holding_open_advisory_findings(
     call for all of them, never one listing per repository."""
     if not candidates:
         return set()
-    named = {row.finding_id for row in impact.repos if row.finding_id is not None}
+    urls = {repo.url for repo in candidates.values()}
+    named = {
+        row.finding_id
+        for row in impact.repos
+        if row.finding_id is not None and row.repository_url in urls
+    }
     held = {
         view.finding.repository_id
         for view in (services.findings.list_by_ids(named) if named else [])

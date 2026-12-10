@@ -942,58 +942,91 @@ def test_a_report_package_url_location_is_never_a_file() -> None:
     )
 
 
-def _purl_fill(record: dict[str, str], purl: str) -> tuple[dict[str, str], bool]:
-    """1b's input-C purl rule as the skill states it, with traust-core's `Purl` as the parser:
-    compare each field both state; agree -> fill the unset ones, disagree -> fill nothing and
-    flag the identity conflict."""
-    from traust_core.v1.models.purl import Purl
+_OSV_SPELLINGS = {"crates.io": "cargo", "rubygems": "ruby", "github actions": "actions"}
 
-    parsed = Purl.parse(purl)
-    stated = {
-        "module": parsed.package_id,
-        "ecosystem": parsed.ecosystem.value if parsed.ecosystem else "",
-        "installed_version": parsed.version or "",
-    }
-    if parsed.type in {"rpm", "deb", "apk"} and parsed.namespace:
-        stated["distribution"] = parsed.namespace
-    stated = {k: v for k, v in stated.items() if v}
-    if any(record.get(k) not in (None, v) for k, v in stated.items() if k != "distribution"):
-        return dict(record), True
-    return {**stated, **record}, False
+
+def _ecosystem_key(value: str) -> str:
+    """1b's canonical ecosystem: lower-cased, the OSV spellings mapped."""
+    lowered = value.lower()
+    return _OSV_SPELLINGS.get(lowered, lowered)
+
+
+def _purl_fill(record: dict[str, str], *purls: str) -> tuple[dict[str, str], bool]:
+    """1b's input-C purl rule as the skill states it, with traust-core's `Purl` as the parser
+    and its `stored_name` as the module's stored spelling: every field two of the record and its
+    purls state must agree; agreement fills the unset fields, any disagreement fills nothing
+    and flags the identity conflict."""
+    from traust_core.v1.models.purl import Purl
+    from traust_core.v1.services.findings.exposures import stored_name
+
+    def parts(purl: str) -> dict[str, str]:
+        parsed = Purl.parse(purl)
+        found = {
+            "module": parsed.package_id,
+            "ecosystem": parsed.ecosystem.value if parsed.ecosystem else "",
+            "installed_version": parsed.version or "",
+        }
+        if parsed.type in {"rpm", "deb", "apk"} and parsed.namespace:
+            found["distribution"] = parsed.namespace
+        return {k: v for k, v in found.items() if v}
+
+    sources = [record, *(parts(p) for p in purls)]
+    ecosystem = next((_ecosystem_key(s["ecosystem"]) for s in sources if "ecosystem" in s), "")
+
+    def key(field: str, value: str) -> str:
+        if field == "ecosystem":
+            return _ecosystem_key(value)
+        return stored_name(ecosystem, value) if field == "module" else value
+
+    for field in ("module", "ecosystem", "installed_version", "distribution"):
+        if len({key(field, s[field]) for s in sources if field in s}) > 1:
+            return dict(record), True
+    filled = dict(record)
+    for source in sources[1:]:
+        for field, value in source.items():
+            filled.setdefault(field, value)
+    return filled, False
 
 
 @pytest.mark.parametrize(
-    ("record", "purl", "filled", "conflict"),
+    ("record", "purls", "filled", "conflict"),
     [
         # same package, no version stated: the purl's version fills it
         (
             {"module": "lodash", "ecosystem": "npm"},
-            "pkg:npm/lodash@4.17.20",
+            ["pkg:npm/lodash@4.17.20"],
             {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.20"},
             False,
         ),
         # no module stated: the purl's package fills it
         (
             {"ecosystem": "npm"},
-            "pkg:npm/lodash@4.17.20",
+            ["pkg:npm/lodash@4.17.20"],
             {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.20"},
             False,
         ),
+        # the report's own spellings agree in canonical form: `PyPI` / `Example_Pkg`
+        (
+            {"module": "Example_Pkg", "ecosystem": "PyPI"},
+            ["pkg:pypi/example-pkg@1.0"],
+            {"module": "Example_Pkg", "ecosystem": "PyPI", "installed_version": "1.0"},
+            False,
+        ),
         # no module, but another ecosystem: a conflict, nothing filled
-        ({"ecosystem": "pypi"}, "pkg:npm/lodash@4.17.20", {"ecosystem": "pypi"}, True),
+        ({"ecosystem": "pypi"}, ["pkg:npm/lodash@4.17.20"], {"ecosystem": "pypi"}, True),
         # same package, another version: a conflict, the record's version stands alone
         (
             {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.21"},
-            "pkg:npm/lodash@4.17.20",
+            ["pkg:npm/lodash@4.17.20"],
             {"module": "lodash", "ecosystem": "npm", "installed_version": "4.17.21"},
             True,
         ),
         # another package: a conflict, its version never reaches the record
-        ({"module": "foo"}, "pkg:npm/bar@2.0.0", {"module": "foo"}, True),
+        ({"module": "foo"}, ["pkg:npm/bar@2.0.0"], {"module": "foo"}, True),
         # a distro package: the namespace is the distribution, never part of the module
         (
             {"module": "libfoo"},
-            "pkg:rpm/distro-a/libfoo@1.2-3",
+            ["pkg:rpm/distro-a/libfoo@1.2-3"],
             {
                 "module": "libfoo",
                 "ecosystem": "rpm",
@@ -1002,20 +1035,48 @@ def _purl_fill(record: dict[str, str], purl: str) -> tuple[dict[str, str], bool]
             },
             False,
         ),
+        # the block's purl and a location name two distributions: nothing filled
+        (
+            {"module": "libfoo"},
+            ["pkg:rpm/distro-a/libfoo", "pkg:rpm/distro-b/libfoo@1.2-3"],
+            {"module": "libfoo"},
+            True,
+        ),
+        # two location purls name two packages: nothing filled, no row picks one
+        (
+            {"ecosystem": "npm"},
+            ["pkg:npm/lodash@4.17.20", "pkg:npm/underscore@1.13.6"],
+            {"ecosystem": "npm"},
+            True,
+        ),
     ],
-    ids=["fills-version", "fills-module", "ecosystem-mismatch", "version-mismatch", "other", "rpm"],
+    ids=[
+        "fills-version",
+        "fills-module",
+        "canonical-spellings",
+        "ecosystem-mismatch",
+        "version-mismatch",
+        "other-package",
+        "rpm",
+        "two-distributions",
+        "two-location-packages",
+    ],
 )
 def test_a_report_purl_fills_only_the_package_it_names(
-    record: dict[str, str], purl: str, filled: dict[str, str], conflict: bool
+    record: dict[str, str], purls: list[str], filled: dict[str, str], conflict: bool
 ) -> None:
-    # qodo-for-traust-sci a4c08980 / qodo-code-review "Triage can dismiss the wrong package" and
-    # "Purl fill rule test only pins wording": a report naming `foo` with no version took
-    # `pkg:npm/bar@2.0.0`'s version. Each case the rule decides, with Core's purl parser
-    assert _purl_fill(record, purl) == (filled, conflict)
+    # qodo-for-traust-sci a4c08980, 1c73d4c1, abbc81e6 / qodo-code-review "Triage can dismiss the
+    # wrong package" and "Purl fill rule test only pins wording": each case the rule decides,
+    # with Core's purl parser and stored package spelling
+    assert _purl_fill(record, *purls) == (filled, conflict)
     normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
-    assert "every field both state must agree (the module by 1b's package identity" in normalize
-    assert "a record that names no module takes the purl's package" in normalize
+    assert "Parse every package URL the record carries (`dependency.purl`, a top-level" in normalize
     assert (
-        "(another package, another ecosystem, another version): it fills nothing and sets "
-        "`identity_conflict: true`" in normalize
+        "Every field two of them state must agree: the module by 1b's package identity (its "
+        "stored spelling), the ecosystem by `ecosystem_key`, the distribution as written"
+        in normalize
+    )
+    assert "a record that names no module takes the purls' package" in normalize
+    assert "they fill nothing, `distribution` included, and `identity_conflict: true` is set" in (
+        normalize
     )
