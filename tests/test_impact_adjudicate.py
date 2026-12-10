@@ -19,10 +19,6 @@ from traust_core.v1.providers.syft import SyftSbom
 from tests.test_impact_doors import LODASH, REPO, SHA, home, run, sbom
 from traust.cli import impact
 
-# the re-pin signal: a traust-core carrying traust-contracts#213 and traust-core#582, whose
-# adjudicator writes dependency.gap and leaves a no-row match unclassified
-CORE_CARRIES_GAP = "gap" in MatchDependency.model_fields
-
 __all__ = ["home"]
 
 
@@ -285,11 +281,8 @@ def test_read_only_files_a_held_commits_matches_and_writes_nothing(
     rc, doc = adjudicate(home, "--read-only", "--osv", str(osv(tmp_path, candidate("4.17.20"))))
     assert (rc, doc["status"]) == (0, "not_analysed")
     [finding] = doc["findings"]
-    if CORE_CARRIES_GAP:
-        # traust-core#582: no impact row, no classification (docs/report-structure.md)
-        assert "classification" not in finding["dependency"]
-    else:  # the pinned Core still files a no-row match at the manifest's likely_affected
-        assert finding["dependency"]["classification"] == "likely_affected"
+    # traust-core#582: no impact row, no classification (docs/report-structure.md)
+    assert "classification" not in finding["dependency"]
     assert _store_counts(home) == before == (1, 1, False)  # no repo, ref or advisory kept
 
 
@@ -323,7 +316,6 @@ def test_an_eliminated_match_names_its_advisorys_aliases_beside_the_entry() -> N
     from traust_core.v1.models.dependencies import (
         MatchAdjudication,
         MatchAdjudications,
-        MatchDependency,
         MatchOutcome,
         MatchScanner,
     )
@@ -391,7 +383,6 @@ def test_two_eliminations_of_one_advisory_keep_every_alias() -> None:
     from traust_core.v1.models.dependencies import (
         MatchAdjudication,
         MatchAdjudications,
-        MatchDependency,
         MatchOutcome,
         MatchScanner,
     )

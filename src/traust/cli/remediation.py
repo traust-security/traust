@@ -596,7 +596,10 @@ def verify_sweep(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--impact-filter",
         type=Path,
-        help="scope to affected/likely_affected repos in impact export",
+        help=(
+            "scope to repos the impact export leaves filed: any row but "
+            "version_not_in_range/not_imported, or an open Core finding for the advisory"
+        ),
     )
     ap.add_argument("-o", "--out", type=Path, help="write the JSON here instead of stdout")
     args = ap.parse_args(argv)

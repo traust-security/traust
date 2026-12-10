@@ -247,9 +247,10 @@ Examples:
    skill itself: `--tier T1[,T2…]` limits execution to the named tiers,
    `--limit N` caps the number of repos verified this run,
    `--impact-filter <path>` is passed through to `traust remediation
-   verify-sweep` and scopes the sweep to repositories with an `affected`
-   or `likely_affected` row in an `ImpactExport` JSON view from
-   `traust impact export` (see `/impact-analysis`).
+   verify-sweep` and scopes the sweep to the repositories an `ImpactExport`
+   JSON view from `traust impact export` leaves filed (see
+   `/impact-analysis`): any row other than `version_not_in_range` or
+   `not_imported`, or an open Core finding for the advisory (Step 1b).
 
 ```
 /verify-remediation full-sweep

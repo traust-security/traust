@@ -826,13 +826,14 @@ Cluster findings where all of:
   missing does NOT (a line-less record must not absorb a located one), AND
 - the same `advisory` id, when either finding names one (two CVEs on one
   `go.mod` line are two findings), AND
-- when either finding is advisory-backed, the rest of its package
-  identity (1b): canonical ecosystem, `dependency.module` and
-  `dependency.installed_version` established on both and equal, and, for
+- when either finding is advisory-backed, its advisory and package
+  identity (1b): the advisory id, canonical ecosystem, `dependency.module`
+  and `dependency.installed_version` established on both and equal, and, for
   a distro package, `distribution`, established on both and equal. Two
   modules a few lines apart in one manifest, or one package from two
   distributions, are two findings, and an advisory-backed finding whose
-  package can't be compared merges with none.
+  advisory or package can't be compared (an advisory-backed record that
+  names no advisory id, say) merges with none.
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
