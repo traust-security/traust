@@ -226,8 +226,9 @@ def test_an_eliminating_row_keeps_a_repository_that_holds_an_open_advisory_findi
 def test_the_open_finding_check_reads_findings_in_two_batched_calls() -> None:
     """qodo-code-review "Fleet-wide sweeps scan every repo's findings": the check listed every
     eliminated repository's open findings page by page, one listing per repository. Now the
-    findings the export's rows name are read in one call, and only repositories those don't
-    settle are read in full, in one batched call."""
+    findings the export's rows name in scope are read in one call (qodo-for-traust-sci
+    a4e8b485: never a row outside the candidates), and only repositories those don't settle are
+    read in full, in one batched call."""
     from types import SimpleNamespace
 
     advisory = uuid.uuid4()
@@ -255,7 +256,12 @@ def test_the_open_finding_check_reads_findings_in_two_batched_calls() -> None:
                 clean: [view(clean, True, uuid.uuid4())],
             }
 
-    rows = [SimpleNamespace(finding_id=named), SimpleNamespace(finding_id=None)]
+    outside = uuid.uuid4()  # a row of a repository out of scope: its finding is never read
+    rows = [
+        SimpleNamespace(finding_id=named, repository_url=str(settled)),
+        SimpleNamespace(finding_id=None, repository_url=str(unsettled)),
+        SimpleNamespace(finding_id=uuid.uuid4(), repository_url=str(outside)),
+    ]
     export = SimpleNamespace(repos=rows, advisory_id=advisory)
     services = SimpleNamespace(findings=Findings())
     candidates = {r: SimpleNamespace(url=str(r)) for r in (settled, unsettled, clean)}
