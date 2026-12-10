@@ -671,7 +671,10 @@ def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
     assert "- the same `dependency.fork` (absent counts as false): a fork and an imported" in (
         dedupe
     )
-    assert "same advisory, ecosystem, module, installed version and working-state fork" in dedupe
+    assert (
+        "same advisory, ecosystem, module, installed version, distribution (a distro package) "
+        "and working-state fork" in dedupe
+    )
     assert "or a fork (fork: true) with an imported-package finding (fork: false)" in dedupe
     package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
     assert "and the same working-state `fork` (1b, after 1c's fork check)" in package_only
@@ -1015,7 +1018,9 @@ def test_an_unknown_gap_merges_only_under_the_same_identity() -> None:
         "An advisory-backed finding whose gap is unknown (1b `gap_status: unknown`, or no "
         "`gap_status` on a prepared finding) follows the undetermined gap's identity rule" in dedupe
     )
-    assert "the unknown gap never reaches a member of another package or version" in dedupe
+    assert "the unknown gap never reaches a member of another package, distribution or version" in (
+        dedupe
+    )
     assert "A finding that isn't advisory-backed binds no impact row" in dedupe
     assert "for an undetermined gap and an advisory-backed unknown gap alike" in dedupe
 
@@ -1330,7 +1335,10 @@ def test_package_only_and_gap_identities_key_on_the_resolved_fork() -> None:
     assert "the same `dependency.fork` (absent counts as false)" not in package_only
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert "`dependency.installed_version` and `dependency.fork` are established" not in dedupe
-    assert "installed version and working-state fork are established" in dedupe
+    assert (
+        "installed version, working-state fork and (a distro package) distribution are "
+        "established" in dedupe
+    )
     # a fork binds no impact row, so its not_imported row stays an annotation (2f)
     impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
     assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in impact
@@ -1385,3 +1393,165 @@ def test_the_offline_fork_lag_door_needs_no_deployment_config(
     assert [(u["package"], u["ecosystem"]) for u in doc["upstreams"]] == [
         ("example.org/upstreamorg/widget", "go")
     ]
+
+
+# --- Correlate before filing (plan update of 2026-12-10) ---------------------------------------
+# Matches group by canonical advisory, ecosystem, package name, distribution (a distro package's
+# purl namespace), fork marker and installed version; nothing else merges two of them.
+
+
+def test_the_report_structure_states_the_correlation_key() -> None:
+    rule = _flat(REPORT_STRUCTURE)
+    assert (
+        "group the deterministic matches by canonical advisory (an alias the advisory's record "
+        "lists is that advisory), ecosystem, package name, distribution where the ecosystem has "
+        "one, fork marker (`dependency.fork`), and installed version" in rule
+    )
+    assert "citing every contributing tool and every location it reported" in rule
+    assert "A distro package's (rpm, deb, apk) namespace is its **distribution**" in rule
+    assert "`pkg:rpm/distro-a/libfoo` and `pkg:rpm/distro-b/libfoo`" in rule
+    assert "two CVEs matched against one `go.mod` require are two findings" in rule
+    assert "**Conflicting ranges stay in the group.**" in rule
+    assert "**Never infer a package or distribution from a bare advisory ID.**" in rule
+    assert "it isn't the finding's identity in traust-core, which spans assessments" in rule
+    # the adjudicator's key has no distribution, so its result never decides two distributions
+    assert "**Its results name no distribution.**" in rule
+    assert "file each distribution's match as its own finding at the published score" in rule
+    # the old four-part rule is gone
+    assert "ecosystem, module and installed version are one match" not in rule
+
+
+def test_vuln_scan_dedupe_never_merges_two_advisories_on_one_manifest_line() -> None:
+    # items 2 and 3 matched by file and weakness class, or file:line and category, so two CVEs
+    # on one go.mod require collapsed into one finding
+    scan = _flat(VULN_SCAN)
+    assert "**Advisory-backed candidates match only on the correlation key**, in items 2 and 3" in (
+        scan
+    )
+    assert "File, line, weakness class and category never match them" in scan
+    assert "two CVEs matched against one `go.mod` line are two findings" in scan
+    assert "and so are one package's copies from two distributions" in scan
+    assert "a distro package without a `purl` names no distribution, so it matches nothing" in (
+        scan
+    )
+    assert "the survivor cites both candidates' scanners and locations" in scan
+
+
+def test_vuln_scan_takes_an_adjudication_result_by_ecosystem_too() -> None:
+    scan = _flat(VULN_SCAN)
+    assert "`ecosystem`, `module` and `installed_version`, all equal to the candidate's" in scan
+    assert "takes a result only when no candidate of another distribution shares that key" in scan
+
+
+def test_triage_keeps_two_distributions_packages_apart() -> None:
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "The namespace is the package's **distribution**, never part of its name" in normalize
+    assert "on any of the five fields" in normalize
+    assert "**Package identity (every input shape).**" in normalize
+    assert "Never infer a package or a distribution from an advisory id" in normalize
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "two distributions' copies of one package never merge" in package_only
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "one package from two distributions, are two findings" in dedupe
+    assert "two CVEs on one `go.mod` line are two findings" in dedupe
+    assert "whose `distribution` is too" in dedupe  # the undetermined gap's identity
+    assert "reaches a member of another package, distribution or version" in dedupe  # unknown gap
+    assert "Enforce 2a's advisory and package identity the same way" in dedupe  # 2b
+    impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
+    assert "one distribution's answer never decides another's package" in impact
+
+
+def _purl_examples() -> list[tuple[str, str, str | None]]:
+    """Every purl example 1b states, with the module (and distribution) it says it names."""
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    found: list[tuple[str, str, str | None]] = []
+    for m in re.finditer(
+        r"`(pkg:[^`]+)` is (?:module )?`([^`]+)`(?:, distribution `([^`]+)`)?", normalize
+    ):
+        found.append((m.group(1), m.group(2), m.group(3)))
+    return found
+
+
+def test_triages_purl_examples_name_the_package_as_core_does() -> None:
+    # traust-core keys a dependency finding by the package `canonical_package_id` names and, for
+    # a distro package, the purl namespace as its distribution; triage's 1b must agree, or one
+    # Core finding splits in triage (or two distributions' findings merge)
+    from traust_core.v1.models.purl import Purl
+
+    examples = _purl_examples()
+    assert {p.split("/")[0] for p, _, _ in examples} >= {"pkg:maven", "pkg:rpm", "pkg:golang"}
+    for purl, module, distribution in examples:
+        parsed = Purl.parse(purl)
+        assert parsed.package_id == module, purl
+        distro = parsed.type in {"rpm", "deb", "apk"}
+        assert (parsed.namespace if distro else None) == distribution, purl
+    # the same name in two distributions: one module, two identities
+    a, b = Purl.parse("pkg:rpm/distro-a/libfoo@1.2-3"), Purl.parse("pkg:rpm/distro-b/libfoo@1.2-3")
+    assert a.package_id == b.package_id and a.namespace != b.namespace
+    assert "`pkg:rpm/distro-b/libfoo@1.2-3` is the same module in another distribution" in (
+        _flat(TRIAGE)
+    )
+
+
+def test_triages_purl_types_map_to_cores_ecosystems() -> None:
+    from traust_core.v1.models.purl import PURL_ECOSYSTEMS
+
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    start = normalize.index("`dependency.ecosystem` = the purl type in Core's ecosystem names:")
+    stated = normalize[start : normalize.index("as written", start)]
+    mapped = dict(re.findall(r"`(\w+)` → `(\w+)`", stated))
+    for pair in re.findall(r"`(\w+)` and `(\w+)` → `(\w+)`", stated):
+        mapped |= {pair[0]: pair[2], pair[1]: pair[2]}
+    tail = stated[stated.rindex("→") :]
+    mapped |= {t: t for t in re.findall(r"`(\w+)`", tail)[1:]}
+    assert mapped == {k: v.value for k, v in PURL_ECOSYSTEMS.items()}
+
+
+def test_two_advisories_on_one_installed_package_are_two_adjudicated_findings(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # one manifest line (lodash 4.17.20), two advisories: the deterministic correlation keeps them
+    # two findings, each citing its own advisory
+    import json
+
+    from tests.test_impact_adjudicate import adjudicate, two_advisories_to_scan
+
+    _, scans = two_advisories_to_scan(home, tmp_path, monkeypatch)
+    rc, doc = adjudicate(home, "--osv", str(scans))
+    assert rc == 0
+    findings = doc["findings"]
+    assert len(findings) == 2
+    assert {
+        (f["dependency"]["module"], f["dependency"]["installed_version"]) for f in findings
+    } == {("lodash", "4.17.20")}
+    assert len({f["dependency"]["advisory"] for f in findings}) == 2
+    assert json.dumps(doc["not_affected"]) == "[]"
+
+
+def test_an_advisory_and_its_alias_on_one_package_are_one_adjudicated_finding(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the other half of the key: a CVE and the GHSA that lists it as an alias are one advisory
+    from datetime import UTC, datetime
+
+    from traust_core.v1.providers.base import Acquisition, Result
+
+    from tests.test_impact_adjudicate import adjudicate, candidate, osv, scanned
+    from tests.test_impact_doors import LODASH, REPO, SHA, Lookup, run
+
+    alias = "CVE-2099-0001"
+    record = LODASH.model_copy(update={"aliases": (alias,)})
+
+    def served(self: Any, identifier: Any) -> Any:
+        found = record if identifier in {LODASH.identifier, alias} else None
+        return Result(found, Acquisition(provider="osv", acquired_at=datetime.now(UTC)))
+
+    monkeypatch.setattr(Lookup, "record", served)
+    scanned(monkeypatch, tmp_path, "4.17.20")
+    assert run(impact.sbom, home, "--repo-url", REPO, "--sha", SHA)[0] == 0
+    by_cve = dict(candidate("4.17.20"), osv_id=alias)
+    rc, doc = adjudicate(home, "--osv", str(osv(tmp_path, candidate("4.17.20"), by_cve)))
+    assert rc == 0
+    [finding] = doc["findings"]  # one result, whichever name it displays
+    names = {finding["dependency"]["advisory"], *finding["aliases"]}
+    assert {LODASH.identifier, alias} <= names

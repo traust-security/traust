@@ -672,11 +672,16 @@ single <finding> with category=none and a one-line note of what you covered.
    advisory-backed candidate, take the result for its advisory (or one of
    its other names: a `findings` result's `aliases`, or
    `not_affected_aliases[<the entry's dependency.advisory>]` for an
-   eliminated one), `module` and `installed_version`. Copy it; never
-   re-judge it:
+   eliminated one), `ecosystem`, `module` and `installed_version`, all
+   equal to the candidate's. The result names no distribution, so a
+   distro-package candidate (rpm, deb or apk, its distribution the
+   namespace of its `purl`) takes a result only when no candidate of
+   another distribution shares that key; otherwise each such candidate
+   follows **No result** below. Copy it; never re-judge it:
    - **In the output's `findings`:** copy its `dependency` block into the
      finding's `dependency` verbatim, `gap` included, and set
-     `advisory_backed: true`. The candidate stays a finding at its own
+     `advisory_backed: true`; add the candidate's `purl` to the block when
+     its scanner gave one. The candidate stays a finding at its own
      severity. A `gap: undetermined` beside a `version_not_in_range` or
      `not_imported` classification means the row doesn't settle the match:
      the adjudicator filed it, so keep it a finding.
@@ -686,8 +691,8 @@ single <finding> with category=none and a one-line note of what you covered.
      `rationale`) verbatim. It is a paper trail, never ingested as a
      finding.
    - **No result:** keep the finding with `advisory_backed: true` and the
-     basic block (`advisory`, `module`, `ecosystem`, `installed_version`);
-     nothing decides it.
+     basic block (`advisory`, `module`, `ecosystem`, `installed_version`,
+     and `purl` when the scanner gave one); nothing decides it.
 
    The adjudicator's other results, the matches no candidate raised, are
    neither this scan's findings nor its `not_affected` entries: the OSV
@@ -707,6 +712,27 @@ single <finding> with category=none and a one-line note of what you covered.
    `file:line` with the same category, keep the one with the longer
    description and note the duplicate. (Heavy dedupe is `/triage`'s job;
    don't over-engineer here.)
+
+   **Advisory-backed candidates match only on the correlation key**, in
+   items 2 and 3 alike ([Correlate before
+   filing](../../../docs/report-structure.md#dependency-and-advisory-findings-affected-or-not-affected)):
+   the advisory (or an alias item 1b's result names), `ecosystem`,
+   `module`, `installed_version`, `dependency.fork` (absent is false) and,
+   for a distro package (rpm, deb, apk), the distribution, its `purl`
+   namespace. Each is stated by both and equal; a distro package without a
+   `purl` names no distribution, so it matches nothing. File, line,
+   weakness class and category never match them: two CVEs matched against
+   one `go.mod` line are two findings, and so are one package's copies
+   from two distributions.
+   - A baseline finding without a `dependency` block can't be compared on
+     the key, so it never makes an advisory-backed candidate known: keep
+     the candidate and note that baseline id in its description, as for a
+     doubtful match.
+   - A baseline finding that differs only in `installed_version` doesn't
+     make it known either: the version scopes each report, and
+     traust-core records both as one finding.
+   - When item 3 merges two candidates on the key, the survivor cites both
+     candidates' scanners and locations.
 4. Assign campaign IDs `{REPO_SLUG}-{SHORTSHA}-{NNN}` (the same canonical
    scheme as `secure-code-audit`; see `docs/disposition-ledger.md`
    "Finding IDs"): NNN is 001-based in (severity desc, file, line) order.
