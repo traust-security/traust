@@ -1763,3 +1763,97 @@ def test_a_report_purl_fills_only_the_package_it_names(
         "(another package, another ecosystem, another version): it fills nothing and sets "
         "`identity_conflict: true`" in normalize
     )
+
+
+# --- qodo-code-review "Tests miss fork deduplication failures" --------------------------------
+
+
+_FORK_LAG_CITATION = "fork-advisory-lag:/tmp/example-fork-advisory-lag.json"
+
+
+def _working_fork(record: dict[str, Any]) -> bool:
+    """1b's working-state `fork` for a report record, then 1c: the marker, or the pre-marker
+    citation shape (a fork-advisory-lag citation and no impact fields), cleared only by a fork
+    check that ran on a complete identity and found no such upstream."""
+    dependency = record["dependency"]
+    pre_marker = any(s.startswith("fork-advisory-lag:") for s in record.get("source_findings", []))
+    impact_fields = {"classification", "evidence_level", "impact_artifact", "gap"} & set(dependency)
+    fork = dependency.get("fork") is True or (pre_marker and not impact_fields)
+    return fork and not record.get("fork_uncorroborated", False)
+
+
+def _package_only_key(record: dict[str, Any]) -> tuple[Any, ...]:
+    """2a's package-only identity as the skill states it: advisory, canonical ecosystem, module,
+    installed version and the working-state fork, never the raw marker."""
+    dependency = record["dependency"]
+    return (
+        dependency["advisory"],
+        dependency["ecosystem"].lower(),
+        dependency["module"],
+        dependency["installed_version"],
+        _working_fork(record),
+    )
+
+
+_IMPORT = {
+    "dependency": {
+        "advisory": "GHSA-aaaa-bbbb-cccc",
+        "ecosystem": "go",
+        "module": "example.org/upstreamorg/widget",
+        "installed_version": "v1.2.0",
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("other", "merges"),
+    [
+        # two imports of one package version: one finding
+        ({"dependency": dict(_IMPORT["dependency"])}, True),
+        # a marked fork of the same package: never merged with the import
+        ({"dependency": {**_IMPORT["dependency"], "fork": True}}, False),
+        # a pre-marker fork report (citation, no impact fields), spelled `Go`: still a fork
+        (
+            {
+                "dependency": {**_IMPORT["dependency"], "ecosystem": "Go"},
+                "source_findings": [_FORK_LAG_CITATION],
+            },
+            False,
+        ),
+        # a pre-marker claim 1c's fork check didn't corroborate: the import it names
+        (
+            {
+                "dependency": dict(_IMPORT["dependency"]),
+                "source_findings": [_FORK_LAG_CITATION],
+                "fork_uncorroborated": True,
+            },
+            True,
+        ),
+        # a citation beside an impact row isn't the pre-marker shape: an import
+        (
+            {
+                "dependency": {**_IMPORT["dependency"], "classification": "affected"},
+                "source_findings": [_FORK_LAG_CITATION],
+            },
+            True,
+        ),
+    ],
+    ids=["two-imports", "marked-fork", "pre-marker-fork", "uncorroborated", "impact-row"],
+)
+def test_package_only_dedupe_keeps_a_fork_apart_from_its_import(
+    other: dict[str, Any], merges: bool
+) -> None:
+    # qodo-code-review "Tests miss fork deduplication failures": the wording pins alone would pass
+    # if triage keyed on the raw marker. Each case runs the identity the skill states, so a
+    # corroborated pre-marker fork never lands in the import's cluster
+    assert (_package_only_key(_IMPORT) == _package_only_key(other)) is merges
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "never the raw `dependency.fork` marker" in package_only
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert (
+        "counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and "
+        "its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or "
+        "`gap`" in normalize
+    )
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "set working-state `fork: false` and `fork_uncorroborated: true`" in locate
