@@ -125,9 +125,14 @@ def _fix_clones_under_tmp_path(tmp_path, monkeypatch):
     """`commit` keeps its clone for a later `push` or `discard` (the script's contract), so a
     test that stops after `commit` would leave it in the real TMPDIR: the script's TMPDIR is
     the test's own directory instead. Tests that pass their own TMPDIR still win."""
-    scratch = tmp_path / "tmpdir"
+    scratch = _script_tmpdir(tmp_path)
     scratch.mkdir()
     monkeypatch.setenv("TMPDIR", str(scratch))
+
+
+def _script_tmpdir(tmp_path):
+    """Where push_fix.sh makes its clones in these tests (see the fixture above)."""
+    return tmp_path / "tmpdir"
 
 
 def _patched_worktree(origin, base, tmp_path):
@@ -1026,7 +1031,7 @@ def test_commit_refuses_a_removal_not_tracked_at_base(tmp_path):
     assert r.returncode != 0
     assert "not tracked at the audited base" in r.stderr
     # a failed commit leaves no clone behind (the existing trap discipline)
-    assert not list(tmp_path.glob("traust-fix-clone.*"))
+    assert not list(_script_tmpdir(tmp_path).glob("traust-fix-clone.*"))
 
 
 @pytest.mark.parametrize("bad", ["../escape.bin", "/etc/passwd", ".git/config", "sub/../../x"])
@@ -1190,7 +1195,7 @@ def test_commit_refuses_a_wildcard_named_declaration_outright(tmp_path):
     assert r.returncode != 0
     assert "refusing declared removal with unsafe path shape" in r.stderr
     # a failed commit leaves no clone behind
-    assert not list(tmp_path.glob("traust-fix-clone.*"))
+    assert not list(_script_tmpdir(tmp_path).glob("traust-fix-clone.*"))
 
 
 def test_commit_refuses_a_glob_declaration_for_undeclared_files(tmp_path):
