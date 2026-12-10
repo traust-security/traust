@@ -545,14 +545,18 @@ canonical):
 (a `locations[]` entry's included) that is a package URL (`pkg:`), skip
 it and take the first location that isn't one, as 1b does for A/B/D; a
 record whose every location is a package URL leaves `file` unset and is
-**package-only**. Such a location is the package: parsed by 1b's purl
-rules, it fills `dependency.module`, `.installed_version`, `.ecosystem`
-and `distribution` only where the record's own fields leave them unset,
-and only when it names the record's package: its module (and its
-ecosystem, when the record states one) equal to the record's by 1b's
-package identity, or the record names no module. A purl naming another
-package fills nothing and sets `identity_conflict: true`, so no impact
-row binds to a package and version the report never put together.
+**package-only**. Such a location is the package. Parse it by 1b's purl
+rules and compare it with the record's own `dependency.module`,
+`.ecosystem` and `.installed_version`: every field both state must agree
+(the module by 1b's package identity, the ecosystem by `ecosystem_key`,
+the version as written).
+- **They agree:** it fills `dependency.module`, `.installed_version`,
+  `.ecosystem` and `distribution` where the record leaves them unset; a
+  record that names no module takes the purl's package.
+- **Any field disagrees** (another package, another ecosystem, another
+  version): it fills nothing and sets `identity_conflict: true`, so no
+  impact row binds to a package and version the report never put
+  together.
 
 Input (C) never reads `stated`. A record carrying one is a Core prepared
 item converted to the report shape; prepared items are triaged in

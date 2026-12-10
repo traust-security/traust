@@ -6,6 +6,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from traust_core.v1.models.common import Provenance
@@ -216,4 +217,48 @@ def test_an_eliminating_row_keeps_a_repository_that_holds_an_open_advisory_findi
     assert affected is not None and affected.id is not None
     known = services.exposure.find_advisory(LODASH.identifier)
     assert known is not None
-    assert remediation._holds_open_advisory_finding(services, affected.id, known.advisory_id)
+    export = ImpactExport.model_validate(exported)
+    assert remediation._holding_open_advisory_findings(
+        services, {affected.id: affected}, export
+    ) == {affected.id}
+
+
+def test_the_open_finding_check_reads_findings_in_two_batched_calls() -> None:
+    """qodo-code-review "Fleet-wide sweeps scan every repo's findings": the check listed every
+    eliminated repository's open findings page by page, one listing per repository. Now the
+    findings the export's rows name are read in one call, and only repositories those don't
+    settle are read in full, in one batched call."""
+    from types import SimpleNamespace
+
+    advisory = uuid.uuid4()
+    settled, unsettled, clean = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    named = uuid.uuid4()
+
+    def view(repository: uuid.UUID, open_: bool, advisory_id: uuid.UUID = advisory) -> Any:
+        finding = SimpleNamespace(repository_id=repository, advisory_id=advisory_id)
+        return SimpleNamespace(finding=finding, is_open=lambda: open_)
+
+    calls: list[tuple[str, object]] = []
+
+    class Findings:
+        def list(self, *args: object) -> None:
+            pytest.fail("no per-repository listing")
+
+        def list_by_ids(self, ids: object) -> list[Any]:
+            calls.append(("list_by_ids", set(ids)))  # type: ignore[call-overload]
+            return [view(settled, True)]
+
+        def all_in(self, repository_ids: object) -> dict[uuid.UUID, list[Any]]:
+            calls.append(("all_in", set(repository_ids)))  # type: ignore[call-overload]
+            return {
+                unsettled: [view(unsettled, False), view(unsettled, True)],
+                clean: [view(clean, True, uuid.uuid4())],
+            }
+
+    rows = [SimpleNamespace(finding_id=named), SimpleNamespace(finding_id=None)]
+    export = SimpleNamespace(repos=rows, advisory_id=advisory)
+    services = SimpleNamespace(findings=Findings())
+    candidates = {r: SimpleNamespace(url=str(r)) for r in (settled, unsettled, clean)}
+    held = remediation._holding_open_advisory_findings(services, candidates, export)
+    assert held == {settled, unsettled}
+    assert calls == [("list_by_ids", {named}), ("all_in", {unsettled, clean})]
