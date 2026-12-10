@@ -539,11 +539,14 @@ the record's own `dependency.module`, `.ecosystem` and
 `.installed_version`. Every field two of them state must agree: the
 module by 1b's package identity (its stored spelling), the ecosystem by
 `ecosystem_key`, the distribution as written, and the version as written.
+A purl whose type 1b maps to no ecosystem names a package triage can't
+compare, so it counts as a disagreement.
 - **All agree:** the purls fill `dependency.module`, `.installed_version`,
   `.ecosystem` and `distribution` where the record leaves them unset; a
   record that names no module takes the purls' package.
 - **Any field disagrees** (another package, ecosystem, distribution or
-  version, between two purls or between a purl and the record): they fill
+  version, between two purls or between a purl and the record, or a purl
+  of a type 1b doesn't map): they fill
   nothing, `distribution` included, and `identity_conflict: true` is set,
   so no impact row binds to a package and version the report never put
   together.
