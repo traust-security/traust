@@ -250,12 +250,36 @@ are traust-contracts' own: the `finding.dependency` block, the
 1. **Where a match comes from.** An advisory match comes from a
    deterministic scanner: the OSV pre-scan, `sbom-grype`, govulncheck, or an
    image package list. Copy `advisory`, `module`, `ecosystem`,
-   `installed_version`, `vulnerable_range`, `fixed_version` and scores from
-   its output; never type them. A CVE you recall that no scanner matched
-   goes in `dependency_audit` as a lead naming the missing scanner evidence.
-   - **Correlate before filing:** matches with the same advisory (or alias),
-     ecosystem, module and installed version are one match. File one
-     finding, or one `not_affected` entry, citing every scanner's output.
+   `installed_version`, `vulnerable_range`, `fixed_version`, `purl` (when the
+   tool gives one) and scores from its output; never type them. A CVE you
+   recall that no scanner matched goes in `dependency_audit` as a lead
+   naming the missing scanner evidence.
+   - **Correlate before filing:** group the deterministic matches by
+     canonical advisory (an alias the advisory's record lists is that
+     advisory), ecosystem, package name, distribution where the ecosystem
+     has one, fork marker (`dependency.fork`), and installed version. Each
+     group is one finding, or one `not_affected` entry, citing every
+     contributing tool and every location it reported.
+     - **Package name and distribution.** The package name is the
+       ecosystem's own form, its package-URL namespace included: a Go
+       module path, an npm scope (`@scope/name`), a Maven `group:artifact`.
+       A distro package's (rpm, deb, apk) namespace is its
+       **distribution**, not part of its name: `pkg:rpm/distro-a/libfoo`
+       and `pkg:rpm/distro-b/libfoo` share the name `libfoo` and are two
+       groups. The `purl` you copy is what records the distribution.
+     - **Two advisories are two groups**, even on one manifest line: two
+       CVEs matched against one `go.mod` require are two findings.
+     - **Conflicting ranges stay in the group.** When the tools' ranges
+       disagree for the installed version, the group is one finding citing
+       both ranges (the step 3 table), never split or dropped.
+     - **Never infer a package or distribution from a bare advisory ID.** A
+       match that names no package is a `dependency_audit` lead, not a
+       group member.
+     - **The installed version scopes this report only.** It decides what
+       applies within the report; it isn't the finding's identity in
+       traust-core, which spans assessments (repository, canonical advisory,
+       package, distribution and fork). Two installed versions of one
+       package are two groups here and one Core finding.
    - **An installed version is required:** a candidate whose version isn't
      an installed version (OSV `version_basis: manifest-floor` or
      `resolved`) isn't a match yet. Record it in `dependency_audit` with a
@@ -286,7 +310,12 @@ are traust-contracts' own: the `finding.dependency` block, the
      package undecided. Pass the OSV pre-scan's `--out`, grype's JSON over
      the commit's (or the image's) SBOM, and govulncheck's candidates,
      whichever ran.
-   - **Copy its output; never re-judge it.** The one change you make is a
+   - **Copy its output; never re-judge it.** You make two changes. The
+     first adds identity: the adjudicator's block carries no `purl`, so add
+     the matched tool's `purl` to each copied block, finding and
+     `not_affected` entry alike, whenever the tool gave one (for a distro
+     package it is the only record of the distribution, step 1). The
+     second is a
      vendor elimination (step 3's vendor row), which the adjudicator can't
      make yet: a finding it files may move to `not_affected` only on a
      vendor not-affected statement or a fixed NVR in the tool data, cited in
@@ -312,6 +341,16 @@ are traust-contracts' own: the `finding.dependency` block, the
        `core_finding_id` in `source_findings`.
      - Each `not_affected[]` entry is the report's `not_affected` entry,
        verbatim.
+     - **Its results name no distribution.** When the tools' purls name
+       one package in two distributions, a result for that package stands
+       for both, so it decides neither: file each distribution's match as
+       its own finding at the published score, unverified, never as a
+       `not_affected` entry on that result. Its block is that match's own
+       tool data (`advisory`, `module`, `ecosystem`, `installed_version`,
+       the tool's ranges, and that distribution's `purl`), never the
+       result's `classification`, `evidence_level`, `impact_artifact` or
+       `gap`, which can't say which distribution they describe; the
+       description names the result as context.
      - Each `dependency_audit[]` lead is a `dependency_audit` entry with a
        `coverage_gaps` entry naming its `reason`: no installed version, or
        an advisory id, ecosystem or package the adjudicator couldn't read.
@@ -376,7 +415,9 @@ are traust-contracts' own: the `finding.dependency` block, the
    `validation_status`), `advisory_backed: true` and a `dependency` block,
    whether the adjudicator or vendor data filed it. The block holds
    `advisory`, `module`, `ecosystem`, `installed_version`,
-   `vulnerable_range` and `fixed_version`. When a row exists, it also holds
+   `vulnerable_range` and `fixed_version`, plus the tool's `purl` when it
+   gave one (for a distro package, the only record of its distribution,
+   step 1). When a row exists, it also holds
    the row's `classification`, `evidence_level` and an `impact_artifact`
    pointing at the row. When none exists, the description states the
    skipped or failed reason and the coverage gap. Test or dev scope and

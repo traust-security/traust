@@ -389,7 +389,8 @@ settle it), or that Red Hat states is not affected or fixed in the
 shipped NVR, is **not affected**: an entry in the report's `not_affected`
 section with its `dependency` block and rationale. Every other match is a finding,
 with `advisory_backed: true` and its `dependency` block (the adjudicator's
-verbatim, `gap` included), at the published score ([Severity authoring](../../../docs/report-structure.md#severity-authoring); Red Hat's severity word never sets it),
+verbatim, `gap` included, plus the matched tool's `purl`: for an OS
+package the only record of its distribution), at the published score ([Severity authoring](../../../docs/report-structure.md#severity-authoring); Red Hat's severity word never sets it),
 unverified, with that evidence attached; `/triage` and live validation try
 to disprove it. An entrypoint process tree, "unused plugin", "inherited from
 the base image" or "client-only symbol" reading is never evidence of
