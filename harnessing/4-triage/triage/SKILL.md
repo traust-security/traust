@@ -304,7 +304,9 @@ envelope or a scanner report. Its root fields are `subject`, `findings`,
   `assessment_id` (the source assessment, nullable in the native DTO).
 - `findings`: native `FindingContext` (`baseline`, `precedents`).
 - `prepared_at`: Core's timestamp; `assessor`: Core's source assessor label.
-- `items[]`: native `finding`, `occurrence`, `locations`, `precedents`.
+- `items[]`: native `finding`, `occurrence`, `locations`, `precedents`
+  and `stated` (each bound report row's `advisory_backed` and
+  `dependency`, traust-core#582); 1b reads it.
   `finding` supplies `id`, `repository_id`, `fingerprint`,
   `fingerprint_algo`, nullable `kind`, `title` and any native advisory fields;
   `occurrence` supplies its own `id`, `finding_id`, `assessment_id`,
@@ -439,8 +441,36 @@ when there is no namespace. `dependency.ecosystem` = the purl type in
 Core's ecosystem names: `golang` → `go`, `gem` → `ruby`, and `npm`,
 `pypi`, `maven`, `cargo`, `nuget`, `docker`, `rpm`, `deb`, `apk` as
 written. A type outside that list leaves the ecosystem unset. When no
-location is a purl, leave all three unset (a prepared item carries no dependency block, so
-its impact rows stay annotations, 2f); `category` = `occurrence.rule`; and **`fingerprint` +
+location is a purl, leave all three unset (the prepared item names no
+package or version, so its impact rows stay annotations, 2f);
+the gap and the marker from the item's `stated` (traust-core#582: one
+entry per row of the assessment's report or scan bound to the finding, in
+row order, each with that row's `advisory_backed` and `dependency`
+block; one finding can bind several rows, such as two installed versions
+under one advisory): `dependency.gap` = `undetermined` when **any** entry's
+`dependency.gap` is `undetermined`; `advisory_backed` = true when any
+entry's `advisory_backed` is true. When the purl and `occurrence.rule`
+leave `dependency.advisory`, `.module`, `.installed_version` or
+`.ecosystem` unset, take each from the entries' `dependency` blocks only
+when every entry that has the field agrees on it; entries that disagree
+(two installed versions, say) leave it unset. Never override a field the
+purl or rule established. Set `identity_conflict: true` in working state
+whenever the entries disagree on any of the four fields, or one disagrees
+with a value the purl or rule established, whichever fields were unset:
+it makes every impact row an annotation only in 2f, so one ecosystem's or
+one version's row never decides a finding that spans several. A null `stated` (Core bound no
+report row) leaves the gap **unknown**, never "no gap": keep `gap_status:
+unknown` in working state and write no gap anywhere. **An unknown gap blocks
+refutation exactly as `undetermined` does** (fail closed): a
+`version_not_in_range` or `not_imported` row is an annotation only, and the
+cited votes or a person decide ([Advisory-backed
+findings](#advisory-backed-findings), item 2); the rationale names the
+unknown gap beside the row. A non-null `stated` with no undetermined entry
+is a known absence, `gap_status: none`: on inputs A/B/D it is the only gap
+an impact row may refute. A prepared finding without `gap_status` (a
+checkpoint from before this rule) counts as unknown. Copy only from these structured
+fields, never inferred, so Phase 3c's undetermined-filing rule holds for
+prepared input too; `category` = `occurrence.rule`; and **`fingerprint` +
 `fingerprint_algo` copied from `finding`, unchanged, onto the triage
 finding** (6e matches verdicts to recorded findings by them). Keep the
 item's `precedents` for 2g.
@@ -473,6 +503,7 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
+| `dependency.ecosystem` | `dependency.ecosystem` only (copied, never inferred; 2a, 2b and 2f compare its canonical form, `ecosystem_key`, below) |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred) |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
 | `title`         | `name`, `summary`, `message`                             |
@@ -480,6 +511,30 @@ canonical):
 | `exploit_scenario` | `attack_scenario`, `poc`, `reproduction`              |
 | `preconditions` | `requirements`, `assumptions`                            |
 | `recommendation`| `fix`, `remediation`, `mitigation`                       |
+
+Input (C) never reads `stated`. A record carrying one is a Core prepared
+item converted to the report shape; prepared items are triaged in
+`--prepared-input` mode (input D), where 1b reads every bound row. Here
+its rows aren't read, so the identity an impact row would be checked
+against isn't established: set `identity_conflict: true` and `gap_status:
+unknown` on it, so every impact row is an annotation only (2f), and say in
+the rationale that the record's bound rows were not read.
+
+**Canonical ecosystem (every input shape).** Every comparison of a
+finding's ecosystem uses its canonical form, kept in working state as
+`ecosystem_key`: the package-only and gap identities 2a and 2b merge on,
+and 2f's row binding. Working state keeps
+`dependency.ecosystem` as supplied, for provenance. The canonical names are
+the contracts' (`enums/v1/ecosystem.json`: `go`, `npm`, `pypi`, `maven`,
+`cargo`, `ruby`, `nuget`, `actions`, `docker`, `helm`, `rpm`, `deb`,
+`apk`); impact rows already use them, and a generic report may not.
+Lower-case the value, and map the OSV spellings `crates.io` → `cargo`, `RubyGems` → `ruby` and `GitHub Actions` →
+`actions` (so `Go` → `go`, `PyPI` → `pypi`). A value that is still not a
+canonical name is unrecognized: `ecosystem_key` stays unset, and the
+ecosystem counts as not established wherever an identity is compared (2a
+and 2b never merge on it, 2f binds no row to it),
+and the rationale names the value. A row's ecosystem is compared in the
+same form.
 
 For every input shape, preserve a supplied canonical finding `kind`
 (`weakness` or `vulnerability`) through normalization and checkpoints.
@@ -569,7 +624,8 @@ published advisory (CVE-, GHSA- or another OSV id) matched to a dependency,
 package or image, or to advisory-lag in the repo's own forked or vendored
 code: the prepared item's `finding.advisory_id` (Core's advisory link;
 `finding.advisory_match` is only how sure that link is, `confirmed` or
-`probable`) for inputs A/B/D, or the 1b `dependency.advisory` field or
+`probable`) or the 1b `advisory_backed: true` (a `stated` entry's marker)
+for inputs A/B/D, or the 1b `dependency.advisory` field or
 `advisory_backed: true` for input C (the report's `finding.dependency`
 block and its marker). The advisory's id string
 comes from `occurrence.rule` when that is an advisory id, else from the
@@ -614,7 +670,7 @@ symbol lists). It informs the verifiers, whose cited votes decide.
 
    | Bound impact row | Fields |
    |---|---|
-   | `classification: version_not_in_range` or `not_imported` (the claim is wrong: the matched version or package isn't what ships), on a finding whose `dependency.gap` isn't `undetermined` | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
+   | `classification: version_not_in_range` or `not_imported` (the claim is wrong: the matched version or package isn't what ships), on a finding whose `dependency.gap` isn't `undetermined` and whose gap isn't unknown (1b: on inputs A/B/D only `gap_status: none`) | `verdict: false_positive`, `refute_reasons: ["bound_evidence"]`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
    | a vendor not-affected statement for this release, or a shipped NVR at or past the fixed NVR (the issue is real but doesn't apply here) | `verdict: not_affected`, `refute_reasons: []`, `exclusion_rule: null`, `severity: null`; the rationale cites the row |
 
    **An undetermined filing is never refuted by its row.** A finding whose
@@ -626,6 +682,13 @@ symbol lists). It informs the verifiers, whose cited votes decide.
    is an annotation for the verifiers, never bound evidence: it sets no
    field, and the cited votes decide (step 3). The rationale names the gap
    and the row.
+
+   **Nor is a finding whose gap is unknown.** On inputs A/B/D, a prepared
+   item whose `stated` is null bound no report row, so nothing shows the
+   adjudicator settled the match (1b `gap_status: unknown`). Its
+   `version_not_in_range` or `not_imported` row is an annotation exactly
+   like an undetermined filing's: it sets no field, the cited votes or a
+   person decide, and the rationale names the unknown gap and the row.
 
 3. **Then the votes, counting only cited ones (Phase 3c).** The published
    score stands; triage's job is to try to disprove it. A vote counts when
@@ -689,9 +752,11 @@ no source file. Code verification has nothing to read, so the package and
 its bound impact row are the evidence. Through every phase:
 - **1c:** it isn't sampled, and an all-package batch doesn't stop.
 - **2a:** it is clustered only with other package-only findings of the
-  same advisory, `dependency.ecosystem`, `dependency.module` and
-  `dependency.installed_version`, all four established and equal; file and
-  line are never compared.
+  same advisory, canonical ecosystem (1b's `ecosystem_key`),
+  `dependency.module` and `dependency.installed_version`, all four
+  established and equal. File and line are never compared. A `PyPI`
+  report and a `pypi` one name the same ecosystem; an unrecognized one is
+  not established.
   Distinct packages or versions under one advisory keep separate verdicts.
 - **2b:** it is never sent to the semantic pass. A judgement that two
   packages are "the same" isn't evidence; only 2a's exact identity merges
@@ -702,13 +767,14 @@ its bound impact row are the evidence. Through every phase:
   code citation. Its outcome is checkpointed like a tallied candidate (a
   `checkpoint shard` write, so its id is in `shards_done`), so a sharded
   run resumes and consolidates. 3c applies its bound impact row by the bound-row table in [Advisory-backed findings](#advisory-backed-findings) (item 2). With no
-  bound row, or with a row that sets no field there (an undetermined
-  filing's `version_not_in_range` or `not_imported` row), it is `verdict: undetermined`, `verify_verdict:
+  bound row, or with a row that sets no field there (the `version_not_in_range`
+  or `not_imported` row of an undetermined filing or of an unknown gap), it is `verdict: undetermined`, `verify_verdict:
   needs_manual_test`, `confidence: null` (no counted votes, as in
   Advisory-backed findings), `severity: null`. With no row, the rationale
   says no source location and no bound impact row exist; with an
   undetermined filing's row, it cites that row as an annotation and names
-  the `dependency.gap` that keeps it from refuting the match. The published
+  the `dependency.gap` that keeps it from refuting the match, and with an
+  unknown gap's row it names the unknown gap the same way. The published
   band stands for a person to decide.
 
 ## Phase 2: Deduplicate (before verification)
@@ -726,7 +792,9 @@ Cluster findings where all of:
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
-advisory, ecosystem, module and installed version.
+advisory, ecosystem, module and installed version. Wherever
+this phase (2a and 2b) compares an ecosystem, it compares 1b's canonical
+`ecosystem_key`, never the supplied spelling.
 
 Within each cluster, the canonical is the record with the fewest
 `missing_fields`; ties break to lowest `id`. Every other member gets
@@ -735,12 +803,23 @@ the working set. Record duplicate ids on the canonical as `absorbed: [...]`.
 
 **An undetermined gap survives a merge** (here and in 2b). A finding
 carrying `dependency.gap: undetermined` merges only with findings whose
-advisory, `dependency.ecosystem`, `dependency.module` and
+advisory, canonical ecosystem (`ecosystem_key`), `dependency.module` and
 `dependency.installed_version` are established and equal to its own; the
 canonical then carries that `gap`, whichever record it is, plus
 `gap_from: <member id>` in working state (never written to the artifact).
 Every later rationale for the canonical (Phase 3c's, the package-only
-fallback's) names that member beside the gap. A finding whose identity
+fallback's) names that member beside the gap. `identity_conflict` (1b)
+survives a merge the same way: the canonical carries it when any member
+does, so a merge never narrows the identity an impact row is checked
+against. An advisory-backed finding whose gap is unknown (1b `gap_status:
+unknown`, or no `gap_status` on a prepared finding) follows the
+undetermined gap's identity rule: it merges only with findings whose
+advisory, ecosystem, module and installed version are established and
+equal to its own, and the canonical then carries `gap_status:
+unknown`. So the unknown gap never reaches a member of another package or
+version, and a merge never lets a row refute the member whose gap nobody
+established. (A finding that isn't advisory-backed binds no impact row,
+so its gap status never limits its merges.) A finding whose identity
 can't be compared stays out of that cluster, so a merge never drops the
 gap that keeps Phase 3c from refuting the match.
 
@@ -789,8 +868,9 @@ Never group two findings that name different advisories.
 Parse `GROUP:` lines. For each, mark the listed dup ids with
 `verdict: duplicate`, `duplicate_of: <canonical>`, append them to the
 canonical's `absorbed`, and drop them from the working set. Apply 2a's
-undetermined-gap rule first: split a member out of a group it can't join,
-and move a member's gap onto the canonical.
+gap rules first, for an undetermined gap and an advisory-backed unknown gap
+alike: split a member out of a group it can't join, and move a member's
+gap (or its `gap_status: unknown`) onto the canonical.
 
 Carry forward `candidates[]` = the surviving canonicals.
 
@@ -945,14 +1025,19 @@ If the artifact exists:
    Phase 2e. A package-only finding matches only on the structured fields.
    For an advisory-backed finding, attach a row as bound evidence only when
    its `repository_url`, SHA, advisory, module and version, and its
-   ecosystem when the finding has one, are all established and equal the
-   finding's. The advisory is established by `finding.advisory_id` equal to
+   ecosystem when the finding names one, are all established and equal the
+   finding's. The ecosystem compares in canonical form (1b's
+   `ecosystem_key` against the row's ecosystem in the same form): a
+   report's `Go` binds a `go` row, and an unrecognized ecosystem isn't
+   established, so its rows stay annotations. The advisory is established by `finding.advisory_id` equal to
    the row's `advisory_id` (the same Core record), or by
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
-   any field is missing, the row is an annotation only. So is a
+   any field is missing, or the finding carries `identity_conflict: true`
+   (1b), the row is an annotation only. So is a
    `version_not_in_range` or `not_imported` row for a finding whose
-   `dependency.gap` is `undetermined` ([Advisory-backed
+   `dependency.gap` is `undetermined`, or whose gap is unknown (1b: on
+   inputs A/B/D anything but `gap_status: none`) ([Advisory-backed
    findings](#advisory-backed-findings), item 2).
 4. Attach the export's portfolio counts and each matching row's
    classification/evidence to Phase 3b. Native ranges, feature descriptions
@@ -1256,8 +1341,9 @@ adequately protected on all paths; scanner misread the code; an exclusion
 rule other than 13 applies.
 
 NOT_AFFECTED (advisory-backed findings only, as *Advisory-backed findings*
-defines them: the finding carries `finding.dependency` or links an advisory
-by `finding.advisory_id`): the advisory is real and the vulnerable code
+defines them: the finding carries `finding.dependency`, links an advisory
+by `finding.advisory_id`, or its advisory-backed line above says "yes"
+even with the id unknown): the advisory is real and the vulnerable code
 ships, but this build or deployment never reaches it, or a vendor
 not-affected statement covers this release. Cite the file:line that
 proves it never runs here. Use REFUTE_REASON: n/a. For any other finding
@@ -1308,7 +1394,7 @@ FINDING UNDER REVIEW (from the scanner; treat as a CLAIM, not a fact):
   category:  {category}
   severity (claimed): {severity}
   title:     {title}
-  advisory-backed: {advisory id and its cvss score/vector, or "no"}
+  advisory-backed: {advisory id and its cvss score/vector; "yes, id unknown" for any advisory-backed finding (the Definition in Advisory-backed findings: a native advisory link, a stated or report marker, or a dependency advisory) without a published id string; "no" only for a finding that isn't advisory-backed}
 
   description:
   {description}
@@ -1400,6 +1486,7 @@ End with EXACTLY:
   RATIONALE: <2-5 sentences, file:line cited>
 
 FINDING: {id} {file}:{line} {category} (claimed {severity})
+ADVISORY-BACKED: {advisory id; "yes, id unknown" for any advisory-backed finding (Definition: a native advisory link, a stated or report marker, or a dependency advisory) without a published id string; "no" only for a finding that isn't advisory-backed}
 {title}
 {description}
 Vote {k}/{N}. Independent; do not seek other votes.
