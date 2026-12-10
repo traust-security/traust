@@ -1684,3 +1684,16 @@ def test_a_report_package_url_location_is_never_a_file() -> None:
         "a record whose every location is a package URL leaves `file` unset and is "
         "**package-only**" in normalize
     )
+
+
+def test_a_report_purl_fills_only_the_package_it_names() -> None:
+    # qodo-for-traust-sci a4c08980 / qodo-code-review "Triage can dismiss the wrong package": a
+    # report naming `foo` with no version took `pkg:npm/bar@2.0.0`'s version, binding a row for a
+    # `foo@2.0.0` the report never stated
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "and only when it names the record's package: its module (and its ecosystem" in (
+        normalize
+    )
+    assert "A purl naming another package fills nothing and sets `identity_conflict: true`" in (
+        normalize
+    )
