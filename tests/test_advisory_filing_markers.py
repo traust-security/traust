@@ -1714,6 +1714,8 @@ def _purl_fill(record: dict[str, str], *purls: str) -> tuple[dict[str, str], boo
             found["distribution"] = parsed.namespace
         return {k: v for k, v in found.items() if v}
 
+    if any(Purl.parse(p).ecosystem is None for p in purls):  # a type 1b maps to no ecosystem
+        return dict(record), True
     sources = [record, *(parts(p) for p in purls)]
     ecosystem = next((_ecosystem_key(s["ecosystem"]) for s in sources if "ecosystem" in s), "")
 
@@ -1793,6 +1795,8 @@ def _purl_fill(record: dict[str, str], *purls: str) -> tuple[dict[str, str], boo
             {"ecosystem": "npm"},
             True,
         ),
+        # a purl of a type with no ecosystem never lends its version to another purl's package
+        ({}, ["pkg:npm/http", "pkg:pub/http@1.2.0"], {}, True),
     ],
     ids=[
         "fills-version",
@@ -1804,12 +1808,13 @@ def _purl_fill(record: dict[str, str], *purls: str) -> tuple[dict[str, str], boo
         "rpm",
         "two-distributions",
         "two-location-packages",
+        "unmapped-type",
     ],
 )
 def test_a_report_purl_fills_only_the_package_it_names(
     record: dict[str, str], purls: list[str], filled: dict[str, str], conflict: bool
 ) -> None:
-    # qodo-for-traust-sci a4c08980, 1c73d4c1, abbc81e6 / qodo-code-review "Triage can dismiss the
+    # qodo-for-traust-sci a4c08980, 1c73d4c1, abbc81e6, a4a6db96 / qodo-code-review "Triage can dismiss the
     # wrong package" and "Purl fill rule test only pins wording": each case the rule decides,
     # with Core's purl parser and stored package spelling
     assert _purl_fill(record, *purls) == (filled, conflict)
@@ -1821,6 +1826,9 @@ def test_a_report_purl_fills_only_the_package_it_names(
         in normalize
     )
     assert "a record that names no module takes the purls' package" in normalize
+    assert "A purl whose type 1b maps to no ecosystem names a package triage can't compare" in (
+        normalize
+    )
     assert "they fill nothing, `distribution` included, and `identity_conflict: true` is set" in (
         normalize
     )
