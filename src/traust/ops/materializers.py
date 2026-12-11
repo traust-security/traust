@@ -143,10 +143,11 @@ def _failed(reason: OrderReason, written: Sequence[str] = ()) -> JobResult:
 
 
 class ManifestSbomMaterializer:
-    """`manifest_sbom`: the dependency SBOM of each of one inventory repository's tracked heads —
-    its attached branch lines' latest commits — from their manifests on the forge. A head that
-    already has one is a no-op (a lookup, not a fetch); a repository with no tracked head is
-    refused. A head whose archive the forge won't give degrades the order, never the rest."""
+    """`manifest_sbom`: the dependency SBOM of each of one inventory repository's tracked commits
+    — its branch lines' latest commits and every commit its releases ship — from their manifests
+    on the forge. A commit whose current scan stands is a no-op (a lookup, not a fetch); one an
+    older coverage probe recorded is rescanned; a repository with no tracked commit is refused.
+    A commit whose archive the forge won't give degrades the order, never the rest."""
 
     asset = "manifest_sbom"
 
@@ -181,8 +182,11 @@ class ManifestSbomMaterializer:
         written: list[str] = []
         unreachable = 0
         bad_archives = 0
+        # due: no SBOM yet, or one an older coverage probe recorded (core decides); a current
+        # scan or an SBOM given as a document is a lookup, never a fetch
+        due = self._exposure.manifest_scan_due(heads)
         for head in heads:
-            if head.id is None or head.manifest_sbom_id is not None:
+            if head.id is None or head.id not in due:
                 continue
             try:
                 sbom = self._exposure.record_manifest_sbom(
