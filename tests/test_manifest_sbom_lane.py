@@ -38,6 +38,11 @@ class Exposure:
     def __init__(self, outcome: Exception | None = None) -> None:
         self.outcome, self.asked = outcome, []
 
+    def manifest_scan_due(self, refs: Any) -> set[UUID]:
+        # core's answer, for a fake with no coverage records: what has no SBOM yet, plus what a
+        # test marks as recorded by an older probe
+        return {r.id for r in refs if r.manifest_sbom_id is None or getattr(r, "old_probe", False)}
+
     def record_manifest_sbom(self, repository_ref_id: UUID, **claim: Any) -> Any:
         self.asked.append((repository_ref_id, claim))
         if self.outcome is not None:
@@ -304,3 +309,72 @@ def test_a_failed_walk_still_names_the_sboms_it_recorded(
         reason,
         (str(SBOM_ID),),
     )
+
+
+def test_a_head_an_older_probe_scanned_is_rescanned_and_a_current_one_is_not() -> None:
+    heads = [
+        type("Head", (), {"id": UUID(int=1), "manifest_sbom_id": SBOM_ID, "old_probe": True}),
+        type("Head", (), {"id": UUID(int=2), "manifest_sbom_id": SBOM_ID}),
+    ]
+
+    class TwoHeadPortfolio(Portfolio):
+        def tracked_refs_of(self, repository_id: UUID) -> list[Any]:
+            return heads
+
+    services = Services(Exposure())
+    services.portfolio = TwoHeadPortfolio()
+    assert materialize(services) == JobResult.succeeded(written=(str(SBOM_ID),))
+    assert [ref for ref, _ in services.exposure.asked] == [UUID(int=1)]
+
+
+def test_a_head_that_moves_mid_pass_reads_stale_until_the_next_pass(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # foundry P10: the pass records the head it walked; a head observed while the archive was
+    # being read is the line's new head, without an SBOM: the read calls it stale, and the next
+    # pass records it
+    core = load(home)
+    services = core.services()
+    repo = services.portfolio.register_repository(HttpsRepoUrl.parse(REPO, HOSTS), False)
+    assert repo.id is not None
+    with SqlTraustUnitOfWork(core.database) as uow:
+        walked = uow.repository_refs.add(
+            RepositoryRef(
+                repository_id=repo.id, name="main", kind="branch", is_default=True, sha=SHA
+            )
+        )
+        uow.commit()
+    moved: list[RepositoryRef] = []
+    fetched: list[str] = []
+
+    def checkout(self: Any, request: CheckoutRequest) -> Result[Workspace]:
+        fetched.append(str(request.ref))
+        if not moved:  # repo_state observes a push while the first archive is read
+            moved.append(services.portfolio.name_line_head(repo.id, "b" * 40, "main"))  # type: ignore[arg-type]
+        workspace = Workspace(repo=request.repo, sha=request.ref, path=tmp_path, provider=self.name)
+        return Result(
+            workspace, Acquisition(provider="forge-archive", acquired_at=datetime.now(UTC))
+        )
+
+    def acquire(self: Any, request: Any) -> Result[bytes]:
+        raw = sbom(tmp_path, "4.17.20").read_bytes()
+        return Result(
+            raw, Acquisition(provider="syft", acquired_at=datetime.now(UTC), version="1.0.0")
+        )
+
+    monkeypatch.setattr(SyftSbom, "check", lambda self: Readiness(ready=True))
+    monkeypatch.setattr(SyftSbom, "acquire", acquire)
+    monkeypatch.setattr(ArchiveCheckout, "checkout", checkout)
+    monkeypatch.setattr(ArchiveCheckout, "release", lambda self, workspace: None)
+
+    assert run(impact.manifest_sbom, home, "--repo", REPO)[0] == 0
+    assert fetched == [SHA]  # the walked head, never the one observed mid-pass
+    with SqlTraustUnitOfWork(core.database) as uow:
+        assert uow.repository_refs.get(walked.id).manifest_sbom_id is not None  # type: ignore[arg-type]
+        assert uow.repository_refs.get(moved[0].id).manifest_sbom_id is None  # type: ignore[arg-type]
+    scanned = services.portfolio.scanned_lines([repo.id])
+    assert (repo.id, "main") in scanned  # its line has an SBOM at the earlier commit: stale
+    assert moved[0].id in services.portfolio.line_heads([repo.id])
+
+    assert run(impact.manifest_sbom, home, "--repo", REPO)[0] == 0
+    assert fetched == [SHA, "b" * 40]  # the next pass heals it
