@@ -142,6 +142,13 @@ def _can_git_init():
 CAN_GIT_INIT = _can_git_init()
 
 
+def pytest_unconfigure():
+    """Remove the private config home and data tree once the session (or this xdist worker)
+    is done; they were made at import, so no fixture owns them."""
+    for path in (_TEST_HOME, _ISO):
+        shutil.rmtree(path, ignore_errors=True)
+
+
 @pytest.fixture(autouse=True)
 def _skip_if_no_git(request):
     if request.node.get_closest_marker("requires_git") and not CAN_GIT_INIT:
