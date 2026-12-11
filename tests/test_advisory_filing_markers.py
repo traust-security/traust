@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from traust_contracts.v1.models.finding import DependencyProvenance
 from traust_core.v1.models.dependencies import MatchDependency
 from traust_core.v1.models.findings import TriageItem
 
@@ -26,6 +27,8 @@ AUDITS = {
     name: (HARNESSING_DIR / "3-audit" / name / "SKILL.md").read_text(encoding="utf-8")
     for name in ("secure-code-audit", "secure-container-audit", "secure-rpm-audit")
 }
+# the prepared item's own fork marker arrives once traust re-pins to traust-core#592
+CORE_ITEM_CARRIES_FORK = "fork" in TriageItem.model_fields
 
 
 def _flat(text: str) -> str:
@@ -303,8 +306,9 @@ def test_an_inherited_gap_needs_the_same_ecosystem_and_keeps_its_source() -> Non
     # 95ade912 (ecosystem in the identity) and bb9fd7aa (the source survives Phase 3c)
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
-        "advisory, canonical ecosystem (`ecosystem_key`), `dependency.module` and "
-        "`dependency.installed_version` are established and equal" in dedupe
+        "advisory, canonical ecosystem (`ecosystem_key`), `dependency.module`, "
+        "`dependency.installed_version` and working-state `fork` (1b, after 1c) are established "
+        "and equal" in dedupe
     )
     assert "`gap_from: <member id>` in working state (never written to the artifact)" in dedupe
     assert "names that member beside the gap" in dedupe
@@ -333,6 +337,8 @@ def test_cores_prepared_triage_item_carries_the_gap_the_skill_reads() -> None:
     # items[].stated, None or a tuple of rows, each with advisory_backed and dependency.gap
     import typing
 
+    from traust_core.v1.models.findings import TriageItem
+
     stated = TriageItem.model_fields.get("stated")
     assert stated is not None, "TriageItem has no `stated` for the skill to read"
     assert stated.default is None  # absent means unknown, never an empty known list
@@ -347,6 +353,62 @@ def test_cores_prepared_triage_item_carries_the_gap_the_skill_reads() -> None:
     assert "advisory_backed" in row.model_fields
     [block] = {m for m in models(row.model_fields["dependency"].annotation)}
     assert "gap" in block.model_fields
+
+
+FORK_LAG = _flat(AUDITS["secure-code-audit"])
+
+
+def test_fork_advisory_lag_findings_carry_the_marker_and_a_copied_block() -> None:
+    # decision 2: a fork advisory-lag finding is advisory-backed with a dependency block
+    start = FORK_LAG.index("They are advisory-backed")
+    rule = FORK_LAG[start : FORK_LAG.index("3. **Judge every candidate", start)]
+    # 6dcaa415: the inner block, never the wrapping entry
+    assert "`advisory_backed: true` and, as its `dependency`, the inner `dependency` object" in rule
+    assert (
+        "`dependencies[]` entry for that upstream and advisory, verbatim (never the entry" in rule
+    )
+    assert "`fixed_version` for that package, and `fork: true`), never typed" in rule
+    assert "carries no `classification`, `evidence_level`, `impact_artifact` or `gap`" in rule
+    assert "`fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`" in rule
+
+
+def test_triage_binds_no_impact_row_to_a_fork_advisory_lag_finding() -> None:
+    text = _flat(TRIAGE)
+    # traust-contracts#215: the structured marker decides; the citation shape is the fallback
+    # for a report that predates it (d4e6ddd5: the citation alone is never enough)
+    assert (
+        "So is every row for a fork: a finding whose working-state `fork` (1b, after 1c's fork "
+        "check) is true" in text
+    )
+    assert "for a report that predates the marker, one whose `source_findings` names the" in text
+    assert (
+        "whose `dependency` carries no `classification`, `evidence_level`, `impact_artifact` "
+        "or `gap`" in text
+    )
+    assert "A fork is never `not_imported`" in text
+    assert "it never refutes, eliminates or lowers anything" in text
+
+
+def test_the_report_structure_marker_covers_fork_advisory_lag() -> None:
+    fields = _section(REPORT_STRUCTURE, "## Finding object fields")
+    row = next(line for line in fields.splitlines() if line.startswith("| `advisory_backed` |"))
+    assert "fork advisory-lag pre-scan" in row
+
+
+def test_a_fork_advisory_lag_finding_validates() -> None:
+    from traust_core.v1.contracts import schema_errors
+
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    [first, _] = fork_lag_dependencies(_fork_fact())
+    report = _report_with(
+        {
+            "advisory_backed": True,
+            "dependency": first["dependency"],
+            "source_findings": ["fork-advisory-lag:/tmp/example-fork-advisory-lag.json"],
+        }
+    )
+    assert [m for _, m in schema_errors("report", report)] == []
 
 
 def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) -> None:
@@ -409,6 +471,120 @@ def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) ->
     ), plain
 
 
+def test_triage_keeps_source_findings_from_a_report() -> None:
+    # Qodo 373e84b7: 2f's fork advisory-lag guard reads source_findings, so 1b must keep it
+    assert any(
+        line.startswith("| `source_findings` | `source_findings` only")
+        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
+    )
+
+
+def _fork_fact() -> Any:
+    from traust_core.v1.models.code_facts import ForkLagFact, ForkUpstream
+    from traust_core.v1.models.dependencies import (
+        AdvisoryIdentifier,
+        AdvisoryRecord,
+        AffectedPackage,
+        AffectedSpan,
+        Version,
+    )
+    from traust_core.v1.models.vocabulary import Ecosystem
+
+    advisory = AdvisoryRecord(
+        identifier=AdvisoryIdentifier("GO-2026-0001"),
+        source="osv",
+        affected=(
+            AffectedPackage(
+                ecosystem=Ecosystem.GO,
+                name="example.org/upstream/project",
+                spans=(AffectedSpan(introduced=Version("0"), fixed=Version("1.4.2")),),
+            ),
+        ),
+    )
+    return ForkLagFact(
+        upstreams=(
+            ForkUpstream(
+                identity="example.org/upstream/project",
+                package="example.org/upstream/project",
+                ecosystem=Ecosystem.GO,
+                tracked_version=Version("1.4.0"),
+                advisories=(advisory,),
+            ),
+            ForkUpstream(  # no tracked version: the block omits what it can't state
+                identity="example.org/other/project",
+                package="example.org/other/project",
+                ecosystem=Ecosystem.GO,
+                advisories=(advisory,),
+            ),
+        )
+    )
+
+
+def test_the_fork_lag_pre_scan_emits_each_findings_dependency_block() -> None:
+    # decision 2 + qodo-code-review "Fork reports omit the affected range": the block is built
+    # by traust-core's own range and fix helpers, never typed
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    first, second = fork_lag_dependencies(_fork_fact())
+    assert first == {
+        "upstream": "example.org/upstream/project",
+        "dependency": {
+            "advisory": "GO-2026-0001",
+            "module": "example.org/upstream/project",
+            "ecosystem": "go",
+            "installed_version": "1.4.0",
+            "vulnerable_range": first["dependency"]["vulnerable_range"],
+            "fixed_version": "1.4.2",
+            "fork": True,
+        },
+    }
+    assert "1.4.2" in first["dependency"]["vulnerable_range"]
+    # another package the advisory doesn't name: identity only, no range or fix invented
+    assert second["dependency"] == {
+        "advisory": "GO-2026-0001",
+        "module": "example.org/other/project",
+        "ecosystem": "go",
+        "fork": True,
+    }
+    for entry in (first, second):
+        assert not {"classification", "evidence_level", "impact_artifact", "gap"} & set(
+            entry["dependency"]
+        )
+
+
+def test_the_fork_lag_block_validates_as_a_finding_dependency() -> None:
+    from traust_core.v1.contracts import schema_errors
+
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    [first, _] = fork_lag_dependencies(_fork_fact())
+    report = _report_with({"dependency": first["dependency"]})
+    assert [m for _, m in schema_errors("report", report)] == []
+    # the wrapping entry itself is not a dependency block: the contract refuses it
+    wrapped = _report_with({"dependency": first})
+    assert [m for _, m in schema_errors("report", wrapped)]
+
+
+def test_the_fork_lag_cli_prints_the_dependency_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from traust.cli import code_facts
+
+    fact = _fork_fact()
+    services = SimpleNamespace(code_facts=SimpleNamespace(fork_lag=lambda request, offline: fact))
+    core = SimpleNamespace(register_feeds=lambda: None, services=lambda: services)
+    monkeypatch.setattr(code_facts, "load", lambda home: core)
+    assert code_facts.fork_lag([str(tmp_path)]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert [d["dependency"]["module"] for d in doc["dependencies"]] == [
+        "example.org/upstream/project",
+        "example.org/other/project",
+    ]
+
+
 def test_a_prepared_rows_marker_makes_the_finding_advisory_backed() -> None:
     # qodo-code-review traust#501 "Triage ignores prepared advisory flags": the definition the
     # advisory rules (cited votes, package-only routing) key on counts the stated marker too
@@ -438,7 +614,107 @@ def test_verifiers_hear_an_advisory_backed_finding_with_no_id() -> None:
     assert 'or its advisory-backed line above says "yes" even with the id unknown' in text
 
 
-# --- Stated rows: identity and conflicts ------------------------------------------------------
+# --- traust-contracts#215: the fork marker ----------------------------------------------------
+
+
+def test_triage_dedupe_keeps_a_fork_apart_from_an_imported_package() -> None:
+    # qodo-for-traust-sci 8e408540 on traust-contracts#215: fork joins every dedupe key
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "- the same `dependency.fork` (absent counts as false): a fork and an imported" in (
+        dedupe
+    )
+    assert (
+        "same advisory, ecosystem, module, installed version, (a distro package) distribution "
+        "and working-state fork" in dedupe
+    )
+    assert "or a fork (fork: true) with an imported-package finding (fork: false)" in dedupe
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "needs the same working-state `fork` (1b, after 1c's fork check)" in package_only
+
+
+def test_triage_reads_the_fork_marker_from_reports_and_prepared_items() -> None:
+    normalize = _section(TRIAGE, "### 1b. Normalize fields")
+    assert any(
+        line.startswith("| `dependency.fork` | `dependency.fork` only;")
+        for line in normalize.splitlines()
+    )
+    assert (
+        "`dependency.fork` = true when the item's own `fork` is true (traust-core#592's "
+        "`TriageItem.fork`; Core never serializes a `finding.fork`) or any entry's "
+        "`dependency.fork` is true" in _flat(normalize)
+    )
+
+
+def test_the_report_structure_names_the_fork_marker() -> None:
+    fields = _section(REPORT_STRUCTURE, "## Finding object fields")
+    row = next(line for line in fields.splitlines() if line.startswith("| `dependency` |"))
+    assert "Its `fork: true` marks forked or vendored code" in row
+    assert "never eliminated as `not_imported`" in row
+
+
+def test_a_recorded_fork_prepares_with_its_marker(tmp_path: Path) -> None:
+    # 2e631837 / qodo-code-review "Tests miss dropped fork markers": the marker must survive
+    # recording and `triage prepare`, in either place the skill reads it
+    import json
+
+    import yaml
+
+    from tests.test_assessment_record import run as record
+    from tests.test_triage_doors import run as door
+    from tests.test_validate_report import _canonical_report
+    from traust.cli import triage
+    from traust.cli.code_facts import fork_lag_dependencies
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
+    body = _canonical_report()
+    [first, _] = fork_lag_dependencies(_fork_fact())
+    body["findings"][0].update(
+        {
+            "advisory_backed": True,
+            "dependency": first["dependency"],
+            "source_findings": ["fork-advisory-lag:/tmp/example-fork-advisory-lag.json"],
+        }
+    )
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(body))
+    rc, out = record(
+        config,
+        str(path),
+        "--kind",
+        "secure_code",
+        "--repo-url",
+        "https://github.com/example/widget-operator",
+        "--sha",
+        "a" * 40,
+    )
+    assert rc == 0, out
+    rc, prepared = door(triage.prepare, config, out["id"])
+    assert rc == 0, prepared
+    [fork] = [
+        item
+        for item in json.loads(prepared)["items"]
+        if item["finding"]["title"] == body["findings"][0]["title"]
+    ]
+    # traust-core#592 carries it on the item (`TriageItem.fork`; `Finding.fork` isn't serialized)
+    assert fork.get("fork") is True or any(
+        (row.get("dependency") or {}).get("fork") is True for row in fork.get("stated") or []
+    ), fork
+
+
+def test_triage_computes_one_fork_identity_for_every_phase() -> None:
+    # d2a6600d / qodo-code-review 8: the legacy fallback is applied at 1b, so 2a, 2b and 2f
+    # key on the same value; 2b sees and enforces it (ff4b26d8)
+    text = _flat(TRIAGE)
+    assert (
+        "Record the result as `fork` in working state here, in 1b (1c's fork check may clear "
+        "it), so 2a, 2b and 2f all key" in text
+    )
+    assert "Compare the working-state `fork` from 1b, so a pre-marker fork report counts" in text
+    assert "| advisory: <id or none> | fork: <true|false> |" in text
+    assert "a member whose working-state `fork` differs from the canonical's is split out" in text
+    assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in text
 
 
 def test_disagreeing_stated_rows_bind_no_impact_row() -> None:
@@ -524,9 +800,11 @@ def test_report_input_never_reads_a_converted_items_stated() -> None:
     rows = {
         line.split("|")[1].strip(): line
         for line in normalize.splitlines()
-        if line.startswith("| `dependency.gap` |")
+        if line.startswith("| `dependency.gap` |") or line.startswith("| `dependency.fork` |")
     }
     assert "`stated`" not in rows["`dependency.gap`"]
+    assert "`stated`" not in rows["`dependency.fork`"]
+    assert "staged door item" not in rows["`dependency.fork`"]
     flat = _flat(normalize)
     assert "Input (C) never reads `stated`." in flat
     assert "set `identity_conflict: true` and `gap_status: unknown` on it" in flat
@@ -546,12 +824,139 @@ def test_compact_and_full_prompts_say_yes_for_every_advisory_backed_finding() ->
         assert "when only the advisory_backed marker says so" not in line, line
 
 
+def test_triage_checks_a_reports_fork_claim_against_the_checkout() -> None:
+    # qodo-for-traust-sci d4e6ddd5: a report's own fork claim withholds an impact row only once
+    # stage 1 of the fork detector, run by triage on --repo, corroborates it
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "**Fork check (input C only).**" in locate
+    assert "`traust adapters fork-check <repo>`" in locate
+    assert "never open a path the report names to establish a fork" in locate
+    assert "`package` equals that module and whose `ecosystem` equals that canonical" in locate
+    assert "set working-state `fork: false` and `fork_uncorroborated: true`" in locate
+    assert "Only a check that succeeded, on a complete identity, with no matching" in locate
+    assert "When the check fails, can't run or is refused, the claim stands (fail closed" in (
+        locate
+    )
+    assert "Prepared inputs (A/B/D) carry Core's recorded fork identity" in locate
+    assert "- Bash(traust adapters fork-check:*)" in TRIAGE
+    assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in _flat(
+        TRIAGE
+    )
+
+
+def test_the_offline_fork_detector_names_what_the_fork_check_compares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the fork check keys on upstreams[].package and .ecosystem from an offline run; a checkout
+    # whose module path names another org than its remote is a fork, a plain one isn't
+    import json
+    import subprocess
+
+    import yaml
+
+    from traust.cli import code_facts
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
+
+    def checkout(name: str, module: str, remote: str) -> Path:
+        root = tmp_path / name
+        root.mkdir()
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-C", str(root), "remote", "add", "origin", remote], check=True)
+        (root / "go.mod").write_text(f"module {module}\n\ngo 1.22\n")
+        (root / "version.go").write_text('package widget\n\nconst Version = "v1.2.0"\n')
+        return root
+
+    def upstreams(root: Path) -> list[dict[str, Any]]:
+        out = tmp_path / f"{root.name}-fork-lag.json"
+        assert code_facts.fork_lag([str(root), "--offline", "--out", str(out)]) == 0
+        doc = json.loads(out.read_text())
+        assert doc["network"] == "skipped"
+        return doc["upstreams"]
+
+    monkeypatch.setenv("TRAUST_CONFIG_HOME", str(config))
+    fork = checkout(
+        "widget", "example.org/upstreamorg/widget", "https://example.org/forkorg/widget.git"
+    )
+    plain = checkout(
+        "gadget", "example.org/forkorg/gadget", "https://example.org/forkorg/gadget.git"
+    )
+    found = upstreams(fork)
+    assert [(u["package"], u["ecosystem"]) for u in found] == [
+        ("example.org/upstreamorg/widget", "go")
+    ], found
+    assert upstreams(plain) == []
+
+
+def test_triage_reads_the_prepared_items_own_fork() -> None:
+    # decision 2 (2026-12-08): the fork marker arrives on the prepared item (traust-core#592)
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert "`dependency.fork` = true when the item's own `fork` is true" in normalize
+    assert "when the item's `finding.fork` is true" not in normalize
+    shape = _flat(_section(TRIAGE, "### 1a. Detect input shape"))
+    assert "`stated` (each bound report row's `advisory_backed` and `dependency`" in shape
+    assert "and `fork` (traust-core#592); 1b reads both" in shape
+
+
+@pytest.mark.xfail(
+    not CORE_ITEM_CARRIES_FORK,
+    strict=True,
+    reason="waits for the traust-core re-pin to #592, whose prepared triage items carry `fork`",
+)
+def test_cores_prepared_triage_item_carries_the_fork_the_skill_reads() -> None:
+    fork = TriageItem.model_fields["fork"]
+    assert fork.annotation is bool
+    assert fork.default is False
+
+
 # --- Qodo round at d8cad01d -------------------------------------------------------------------
+
+
+def test_the_fork_check_reads_stdout_and_writes_nothing() -> None:
+    # qodo-code-review "Fork checks can overwrite outside files": no --out, so nothing in or
+    # near the checkout can redirect a write; the grant only admits the offline form
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "reading the fork check's JSON from stdout" in locate
+    assert "The door takes the checkout and nothing else and writes nothing" in locate
+    assert "--out ./.triage-state" not in TRIAGE
+    assert "- Bash(python3 *traust* -m traust.cli adapters fork-lag:*)" not in TRIAGE
+
+
+def test_the_detector_never_writes_through_a_symlink(tmp_path: Path) -> None:
+    # the adapters' shared emitter refuses a planted link at --out (O_NOFOLLOW)
+    from traust.cli import code_facts
+
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    link = tmp_path / "fork-lag.json"
+    link.symlink_to(victim)
+    with pytest.raises(OSError):
+        code_facts._emit({"upstreams": []}, link)
+    assert victim.read_text() == "keep"
+    plain = tmp_path / "out" / "fork-lag.json"
+    assert code_facts._emit({"upstreams": []}, plain) == {"wrote": str(plain), "upstreams": 0}
+    assert '"upstreams": []' in plain.read_text()
+
+
+def test_an_incomplete_fork_identity_keeps_the_claim() -> None:
+    # qodo-code-review "Forks can be dismissed as imports" / qodo-for-traust-sci 6ece160e: a
+    # legacy fork citation with no ecosystem is never cleared; its rows stay annotations
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "when either is missing, the identity is incomplete and the claim stands" in locate
+    assert "the rationale names the missing field" in locate
+    row = next(
+        line
+        for line in _section(TRIAGE, "### 1b. Normalize fields").splitlines()
+        if line.startswith("| `dependency.ecosystem` |")
+    )
+    assert "`dependency.ecosystem` only (copied, never inferred" in row
 
 
 def test_an_unknown_gap_merges_only_under_the_same_identity() -> None:
     # qodo-code-review "Unrelated gaps block valid refutations": an unknown gap only reaches a
-    # member of the same advisory, ecosystem, module and installed version
+    # member of the same advisory, ecosystem, module, installed version and fork
     dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
     assert (
         "An advisory-backed finding whose gap is unknown (1b `gap_status: unknown`, or no "
@@ -564,21 +969,282 @@ def test_an_unknown_gap_merges_only_under_the_same_identity() -> None:
     assert "for an undetermined gap and an advisory-backed unknown gap alike" in dedupe
 
 
+# --- Qodo round at 46af718f -------------------------------------------------------------------
+
+
+def _go_checkout(tmp_path: Path, name: str, module: str, remote: str) -> Path:
+    import subprocess
+
+    root = tmp_path / name
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", remote], check=True)
+    (root / "go.mod").write_text(f"module {module}\n\ngo 1.22\n")
+    (root / "version.go").write_text('package widget\n\nconst Version = "v1.2.0"\n')
+    return root
+
+
+def _config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    import yaml
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "traust.yaml").write_text(yaml.safe_dump({"home": str(tmp_path / "store")}))
+    monkeypatch.setenv("TRAUST_CONFIG_HOME", str(config))
+    return config
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--out", "{victim}"], ["--config-home", "{config}"], ["--offline"], ["--network"]],
+)
+def test_the_fork_check_door_takes_only_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    # qodo-for-traust-sci 31f88ae0 / qodo-code-review "Fork checks can overwrite files": the
+    # grant's trailing wildcard admits any argument, so the door it names refuses every one but
+    # the checkout; an output path is refused before anything is opened, and the file is intact
+    from traust.cli import code_facts
+    from traust.cli.__main__ import main
+
+    config = _config_home(tmp_path, monkeypatch)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    checkout = tmp_path / "repo"
+    checkout.mkdir()
+    argv = [a.format(victim=victim, config=config) for a in extra]
+    with pytest.raises(SystemExit) as refused:
+        code_facts.fork_check([str(checkout), *argv])
+    assert refused.value.code == 2
+    with pytest.raises(SystemExit) as through_cli:
+        main(["adapters", "fork-check", str(checkout), *argv])
+    assert through_cli.value.code == 2
+    assert victim.read_text() == "keep"
+
+
+def test_the_fork_check_door_runs_the_offline_detector_on_stdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the door is fork-lag's stage 1: the same upstreams[], network skipped, on stdout only
+    import json
+
+    from traust.cli import code_facts
+
+    _config_home(tmp_path, monkeypatch)
+    fork = _go_checkout(
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
+    )
+    plain = _go_checkout(
+        tmp_path, "gadget", "example.org/forkorg/gadget", "https://example.org/forkorg/gadget.git"
+    )
+    # contents, not paths, with .git and the configured store included (88724853)
+    before = _tree_digest(tmp_path)
+
+    def check(root: Path) -> dict[str, Any]:
+        capsys.readouterr()
+        assert code_facts.fork_check([str(root)]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    found = check(fork)
+    assert found["network"] == "skipped"
+    assert [(u["package"], u["ecosystem"]) for u in found["upstreams"]] == [
+        ("example.org/upstreamorg/widget", "go")
+    ], found
+    assert check(plain)["upstreams"] == []
+    assert _tree_digest(tmp_path) == before
+
+
+def test_the_cli_and_the_grant_name_the_fork_check_door() -> None:
+    from traust.cli.groups import GROUPS
+
+    assert "fork-check" in GROUPS["adapters"]
+    grants = [line.strip() for line in TRIAGE.splitlines() if "adapters fork-" in line]
+    assert "- Bash(traust adapters fork-check:*)" in grants
+    assert not [g for g in grants if g.startswith("- Bash(") and "fork-lag" in g], grants
+    assert "adapters fork-lag --offline <repo>" not in TRIAGE
+
+
+def test_the_fork_check_compares_the_reports_ecosystem_in_canonical_form() -> None:
+    # qodo-code-review "Triage misclassifies real forks": a generic report's `Go` is the
+    # detector's `go`; an unrecognized spelling is an incomplete identity, never a mismatch
+    import json
+    from importlib.resources import files
+
+    from traust_core.v1.providers import osv
+
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    canonical = normalize[normalize.index("**Canonical ecosystem (every input shape).**") :]
+    enum = json.loads(
+        files("traust_contracts").joinpath("enums/v1/ecosystem.json").read_text(encoding="utf-8")
+    )["values"]
+    listed = re.search(r"`enums/v1/ecosystem\.json`: ([^)]*)\)", canonical)
+    assert listed, canonical
+    assert re.findall(r"`([a-z]+)`", listed.group(1)) == enum
+    assert "Lower-case the value, and map the OSV spellings" in canonical
+    mapped = dict(re.findall(r"`([^`]+)` → `([a-z]+)`", canonical))
+    assert {"crates.io", "RubyGems", "GitHub Actions", "Go", "PyPI"} <= set(mapped)
+    for spelling, value in mapped.items():
+        # the OSV spellings map the way Core's own OSV provider maps them
+        assert osv._ECOSYSTEMS[spelling].value == value, spelling
+        assert value in enum
+    assert "A value that is still not a canonical name is unrecognized" in canonical
+    assert "Working state keeps `dependency.ecosystem` as supplied, for provenance" in canonical
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "its canonical ecosystem (1b's `ecosystem_key`" in locate
+    assert "An unrecognized ecosystem (1b) is incomplete the same way" in locate
+    assert "whose `ecosystem` equals that canonical ecosystem" in locate
+
+
 # --- Qodo round at 22235486 -------------------------------------------------------------------
+
+
+def _tree_digest(root: Path) -> dict[str, str]:
+    """Every entry under `root`, .git and any store included: a file's content digest, a link's
+    target, or `dir`; so an in-place overwrite reads as a change (qodo-for-traust-sci 88724853)."""
+    import hashlib
+
+    out: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        rel = str(path.relative_to(root))
+        if path.is_symlink():
+            out[rel] = "-> " + str(path.readlink())
+        elif path.is_file():
+            out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+        else:
+            out[rel] = "dir"
+    return out
+
+
+def _documented_fork_check() -> str:
+    locate = _section(TRIAGE, "### 1c. Locate the target codebase")
+    commands = re.findall(r"`([^`]*adapters fork-check[^`]*)`", locate)
+    assert commands == ["traust adapters fork-check <repo>"], commands
+    return commands[0]
+
+
+def _frontmatter() -> str:
+    assert TRIAGE.startswith("---\n")
+    return TRIAGE[4 : TRIAGE.index("\n---\n", 4)]
+
+
+def _granted(command: str) -> bool:
+    """Claude Code's `Bash(<prefix>:*)` rule: the command is the prefix, or the prefix and a
+    space-separated remainder."""
+    for line in _frontmatter().splitlines():
+        m = re.fullmatch(r"\s*- Bash\((.*):\*\)", line)
+        if m and (command == m.group(1) or command.startswith(m.group(1) + " ")):
+            return True
+    return False
+
+
+def _run_documented_fork_check(checkout: Path, env: dict[str, str]) -> Any:
+    import shlex
+    import subprocess
+    import sys
+
+    argv = shlex.split(_documented_fork_check().replace("<repo>", shlex.quote(str(checkout))))
+    # the installed entry point the grant names, from this interpreter's environment
+    argv[0] = str(Path(sys.executable).parent / argv[0])
+    return subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
+
+
+def _bare_env(tmp_path: Path) -> dict[str, str]:
+    import os
+
+    home = tmp_path / "home"
+    home.mkdir()
+    keep = {k: os.environ[k] for k in ("PATH", "LANG", "SYSTEMROOT") if k in os.environ}
+    return {**keep, "HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}
+
+
+def test_the_documented_fork_check_runs_as_written_and_its_grant_admits_it(
+    tmp_path: Path,
+) -> None:
+    # qodo-for-traust-sci 9192735b: 1c's command put a harness path before python's -m, so it
+    # ran the path as a program, and the grant matched only that form. 1c now names the
+    # installed entry point with the checkout as its only operand, the grant admits exactly
+    # that, and the command, run as written, prints the detector's JSON
+    import json
+
+    command = _documented_fork_check()
+    assert _granted(command.replace("<repo>", "/work/repo"))
+    assert not _granted("python3 /work/traust/x -m traust.cli adapters fork-check /work/repo")
+    fork = _go_checkout(
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
+    )
+    done = _run_documented_fork_check(fork, _bare_env(tmp_path))
+    assert done.returncode == 0, done.stderr
+    doc = json.loads(done.stdout)
+    assert doc["network"] == "skipped"
+    assert [(u["package"], u["ecosystem"]) for u in doc["upstreams"]] == [
+        ("example.org/upstreamorg/widget", "go")
+    ]
+
+
+def test_the_fork_check_writes_nothing_and_needs_no_deployment_config(tmp_path: Path) -> None:
+    # qodo-for-traust-sci 895e58b2: on a fresh home the check created $HOME/.traust before the
+    # detector ran; qodo-code-review "Broken pricing config stops fork checks": it booted the
+    # full context, so a malformed model registry stopped it. It now loads no context: a
+    # fresh home, and a config home with a broken registry, are left byte for byte as found
+    import json
+
+    env = _bare_env(tmp_path)
+    fork = _go_checkout(
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
+    )
+    before = _tree_digest(tmp_path)
+    done = _run_documented_fork_check(fork, env)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["upstreams"][0]["package"] == "example.org/upstreamorg/widget"
+    assert _tree_digest(tmp_path) == before
+    assert not (Path(env["HOME"]) / ".traust").exists()
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "model-registry.yaml").write_text("version: 1\nroles: not-a-mapping\n")
+    before = _tree_digest(tmp_path)
+    done = _run_documented_fork_check(fork, {**env, "TRAUST_CONFIG_HOME": str(config)})
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["upstreams"][0]["package"] == "example.org/upstreamorg/widget"
+    assert _tree_digest(tmp_path) == before
+
+
+def test_the_fork_check_describes_a_staged_answer() -> None:
+    # owner decision 2026-12-08: in a worker the door prints the answer staged on the fresh
+    # clone before the session, so the skill reads it as the checkout as cloned
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "its door prints that staged result for the job's checkout" in locate
+    assert "describes the checkout as cloned; nothing done to the checkout since changes it" in (
+        locate
+    )
+    assert "writes nothing (no output path, no store, no deployment config read)" in locate
+    assert "(or the answer a worker staged on" in _frontmatter()
 
 
 def test_dedupe_and_impact_binding_compare_the_canonical_ecosystem() -> None:
     # qodo-for-traust-sci 71fd9e0e / qodo-code-review "Triage leaves valid impact rows unbound":
-    # a report's `Go` left a matching `go` row unbound and a `PyPI` package-only finding never
+    # 1c canonicalized the ecosystem only for the fork check, so after a cleared claim a
+    # report's `Go` left a matching `go` row unbound and a `PyPI` package-only finding never
     # clustered with a `pypi` one. One canonical form now drives every comparison
     normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
     canonical = normalize[normalize.index("**Canonical ecosystem (every input shape).**") :]
     assert (
         "Every comparison of a finding's ecosystem uses its canonical form, kept in working "
-        "state as `ecosystem_key`: the package-only and gap identities 2a and 2b merge on, "
-        "and 2f's row binding" in canonical
+        "state as `ecosystem_key`: 1c's fork check, the package-only and gap identities 2a and "
+        "2b merge on, and 2f's row binding" in canonical
     )
-    assert "(2a and 2b never merge on it, 2f binds no row to it)" in canonical
+    assert (
+        "1c keeps the fork claim, 2a and 2b never merge on it, 2f binds no row to it" in canonical
+    )
     package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
     assert "same advisory, canonical ecosystem (1b's `ecosystem_key`)" in package_only
     assert "A `PyPI` report and a `pypi` one name the same ecosystem" in package_only
@@ -592,6 +1258,85 @@ def test_dedupe_and_impact_binding_compare_the_canonical_ecosystem() -> None:
     assert "1b's `ecosystem_key` against the row's ecosystem in the same form" in impact
     assert "a report's `Go` binds a `go` row" in impact
     assert "an unrecognized ecosystem isn't established, so its rows stay annotations" in impact
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "package its block names, comparing its `ecosystem_key`" in locate
+    assert "canonical form is for this comparison only" not in locate
+
+
+def test_package_only_and_gap_identities_key_on_the_resolved_fork() -> None:
+    # qodo-for-traust-sci 40c45510: package-only clustering compared the raw `dependency.fork`
+    # marker, so a corroborated pre-marker `Go` fork (no marker) could merge with an imported
+    # `go` finding of the same advisory, module and version, and be absorbed before the
+    # survivor's not_imported row refuted it. Both identities now use the working-state fork
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert (
+        "the same working-state `fork` (1b, after 1c's fork check), never the raw "
+        "`dependency.fork` marker" in package_only
+    )
+    assert "a pre-marker fork report 1c corroborated carries no marker but is a fork" in (
+        package_only
+    )
+    assert "the same `dependency.fork` (absent counts as false)" not in package_only
+    dedupe = _flat(_section(TRIAGE, "## Phase 2: Deduplicate (before verification)"))
+    assert "`dependency.installed_version` and `dependency.fork` are established" not in dedupe
+    assert (
+        "installed version, working-state fork and (a distro package) distribution are "
+        "established" in dedupe
+    )
+    # a fork binds no impact row, so its not_imported row stays an annotation (2f)
+    impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
+    assert "a finding whose working-state `fork` (1b, after 1c's fork check) is true" in impact
+    assert "A fork is never `not_imported`" in impact
+
+
+# --- Qodo round at 4284a3a9 -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [None, "version: 1\nroles: not-a-mapping\n"],
+    ids=["fresh-home", "malformed-model-registry"],
+)
+def test_the_offline_fork_lag_door_needs_no_deployment_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: str | None
+) -> None:
+    # qodo-for-traust-sci 5999e623 "Worker fork checks still need config": a worker whose runtime
+    # predates `adapters fork-check` stages through `fork_lag([checkout, "--offline"])`, in
+    # process, and that booted the deployment context: a malformed model registry stopped it
+    # (exit 2, no staged answer), and a fresh home grew a local store. Offline, fork-lag now runs
+    # the same context-free stage 1 as fork-check, so either door the worker calls answers
+    import json
+
+    from traust.cli import code_facts
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("TRAUST_HOME", raising=False)
+    config = tmp_path / "config"
+    config.mkdir()
+    if registry is not None:
+        (config / "model-registry.yaml").write_text(registry)
+    monkeypatch.setenv("TRAUST_CONFIG_HOME", str(config))
+    fork = _go_checkout(
+        tmp_path,
+        "widget",
+        "example.org/upstreamorg/widget",
+        "https://example.org/forkorg/widget.git",
+    )
+    before = _tree_digest(tmp_path)
+    assert code_facts.fork_lag([str(fork), "--offline"]) == 0
+    assert _tree_digest(tmp_path) == before
+    assert not (home / ".traust").exists()
+    # the in-process caller gets the same document fork-check prints
+    out = tmp_path / "out" / "fork-lag.json"
+    assert code_facts.fork_lag([str(fork), "--offline", "--out", str(out)]) == 0
+    doc = json.loads(out.read_text())
+    assert doc == code_facts._fork_check_doc(fork)
+    assert doc["network"] == "skipped"
+    assert [(u["package"], u["ecosystem"]) for u in doc["upstreams"]] == [
+        ("example.org/upstreamorg/widget", "go")
+    ]
 
 
 # --- Correlate before filing (plan update of 2026-12-10) ---------------------------------------
@@ -655,7 +1400,7 @@ def test_triage_keeps_two_distributions_packages_apart() -> None:
     assert "two CVEs on one `go.mod` line are two findings" in dedupe
     assert "whose `distribution` is too" in dedupe  # the undetermined gap's identity
     assert "reaches a member of another package, distribution or version" in dedupe  # unknown gap
-    assert "Enforce 2a's advisory and package identity yourself" in dedupe  # 2b
+    assert "Enforce 2a's advisory and package identity yourself too" in dedupe  # 2b
     impact = _flat(_section(TRIAGE, "### 2f. Portfolio-wide impact analysis context"))
     assert "one distribution's answer never decides another's package" in impact
 
@@ -846,7 +1591,6 @@ def test_the_pinned_core_carries_the_filing_contract() -> None:
     # qodo-for-traust-sci 3991816d / qodo-code-review "Tests allow the old filing contract": the
     # re-pin is the floor, so a Core without the gap, the stated rows or the report's marker fails
     # here instead of turning the contract checks into expected failures
-    from traust_contracts.v1.models.finding import DependencyProvenance
     from traust_core.v1.models.findings import TriageItem
 
     assert "gap" in MatchDependency.model_fields
@@ -1088,3 +1832,97 @@ def test_a_report_purl_fills_only_the_package_it_names(
     assert "they fill nothing, `distribution` included, and `identity_conflict: true` is set" in (
         normalize
     )
+
+
+# --- qodo-code-review "Tests miss fork deduplication failures" --------------------------------
+
+
+_FORK_LAG_CITATION = "fork-advisory-lag:/tmp/example-fork-advisory-lag.json"
+
+
+def _working_fork(record: dict[str, Any]) -> bool:
+    """1b's working-state `fork` for a report record, then 1c: the marker, or the pre-marker
+    citation shape (a fork-advisory-lag citation and no impact fields), cleared only by a fork
+    check that ran on a complete identity and found no such upstream."""
+    dependency = record["dependency"]
+    pre_marker = any(s.startswith("fork-advisory-lag:") for s in record.get("source_findings", []))
+    impact_fields = {"classification", "evidence_level", "impact_artifact", "gap"} & set(dependency)
+    fork = dependency.get("fork") is True or (pre_marker and not impact_fields)
+    return fork and not record.get("fork_uncorroborated", False)
+
+
+def _package_only_key(record: dict[str, Any]) -> tuple[Any, ...]:
+    """2a's package-only identity as the skill states it: advisory, canonical ecosystem, module,
+    installed version and the working-state fork, never the raw marker."""
+    dependency = record["dependency"]
+    return (
+        dependency["advisory"],
+        dependency["ecosystem"].lower(),
+        dependency["module"],
+        dependency["installed_version"],
+        _working_fork(record),
+    )
+
+
+_IMPORT = {
+    "dependency": {
+        "advisory": "GHSA-aaaa-bbbb-cccc",
+        "ecosystem": "go",
+        "module": "example.org/upstreamorg/widget",
+        "installed_version": "v1.2.0",
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("other", "merges"),
+    [
+        # two imports of one package version: one finding
+        ({"dependency": dict(_IMPORT["dependency"])}, True),
+        # a marked fork of the same package: never merged with the import
+        ({"dependency": {**_IMPORT["dependency"], "fork": True}}, False),
+        # a pre-marker fork report (citation, no impact fields), spelled `Go`: still a fork
+        (
+            {
+                "dependency": {**_IMPORT["dependency"], "ecosystem": "Go"},
+                "source_findings": [_FORK_LAG_CITATION],
+            },
+            False,
+        ),
+        # a pre-marker claim 1c's fork check didn't corroborate: the import it names
+        (
+            {
+                "dependency": dict(_IMPORT["dependency"]),
+                "source_findings": [_FORK_LAG_CITATION],
+                "fork_uncorroborated": True,
+            },
+            True,
+        ),
+        # a citation beside an impact row isn't the pre-marker shape: an import
+        (
+            {
+                "dependency": {**_IMPORT["dependency"], "classification": "affected"},
+                "source_findings": [_FORK_LAG_CITATION],
+            },
+            True,
+        ),
+    ],
+    ids=["two-imports", "marked-fork", "pre-marker-fork", "uncorroborated", "impact-row"],
+)
+def test_package_only_dedupe_keeps_a_fork_apart_from_its_import(
+    other: dict[str, Any], merges: bool
+) -> None:
+    # qodo-code-review "Tests miss fork deduplication failures": the wording pins alone would pass
+    # if triage keyed on the raw marker. Each case runs the identity the skill states, so a
+    # corroborated pre-marker fork never lands in the import's cluster
+    assert (_package_only_key(_IMPORT) == _package_only_key(other)) is merges
+    package_only = _flat(_section(TRIAGE, "### Package-only advisory findings"))
+    assert "never the raw `dependency.fork` marker" in package_only
+    normalize = _flat(_section(TRIAGE, "### 1b. Normalize fields"))
+    assert (
+        "counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and "
+        "its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or "
+        "`gap`" in normalize
+    )
+    locate = _flat(_section(TRIAGE, "### 1c. Locate the target codebase"))
+    assert "set working-state `fork: false` and `fork_uncorroborated: true`" in locate
