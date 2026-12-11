@@ -27,7 +27,7 @@ ARG TRAUST_ENGINE_SHA=6ff7b7948b1f526cd645863b15609aeb5d77a086
 # release carries.
 ARG PYTHON_VERSION=3.14.8
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:597d58634e145d840c1508f8c4997e4b3e3a946447f50ab45324ebfcc4769e69 AS app-builder
+FROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74 AS app-builder
 RUN microdnf install -y --setopt=install_weak_deps=0 git tar gzip python3.11 python3.11-pip \
     && microdnf clean all
 RUN python3.11 -m pip install --no-cache-dir uv==0.13.4
