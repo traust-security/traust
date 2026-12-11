@@ -75,7 +75,8 @@ No report or layer bytes are rewritten.
 | `isolation_boundary` | No | Identifier of the tenant-facing interface this finding sits on — an interface name from `peach_isolation_review.interfaces[]` or an `IF-n` id from a service isolation review. |
 | `isolation_dimensions` | No | Isolation-hardening dimension(s) the finding stresses; vocabulary shared with `isolation-review.schema.json`. Only set when the finding stresses a tenant boundary. |
 | `passes` | No | Audit passes that independently surfaced this finding under dual-pass union-merge: `[1,2]` both passes, `[2]` second pass only. Single-pass reports omit it. |
-| `dependency` | No | Supply-chain provenance for a dependency finding (ecosystem, package, version, advisory), so the finding is self-describing and does not depend on a sibling impact-analysis artifact. |
+| `advisory_backed` | No | `true` on every finding that files a scanner-matched advisory (a CVE, GHSA or other OSV id matched to a dependency, package or image); such a finding carries `dependency`. Omit it on a finding the audit found in the code itself. Core's report checks read this marker, never the prose, to require the `dependency` block. |
+| `dependency` | No | Supply-chain provenance for a dependency finding (ecosystem, package, version, advisory), so the finding is self-describing and does not depend on a sibling impact-analysis artifact. Its `gap: undetermined` marks a filed match whose impact row says `version_not_in_range` or `not_imported` but doesn't settle it; the adjudicator writes it and it is copied, never authored. |
 | `pqc_classification` | No | PQC relevance, assigned by table lookup against the PQC reference tables — never free-authored: `shor-key-establishment` \| `shor-signature` \| `clock-2030-parameter` \| `classically-broken` \| `hndl-exposure` \| `pqc-blocker-config` \| `pqc-adoption`. |
 | `remediation_effort` | No | New findings: `xs` \| `s` \| `m` \| `l` \| `xl`, or `null` for unknown size, from traust-contracts `enums/v1/effort.json`. Omission also leaves size unknown. Historical effort labels remain readable, not valid choices for new authorship; see [Remediation authoring](#remediation-authoring). |
 | `blocked_external` | No | Independent boolean: an external dependency blocks remediation (`true`) or is affirmatively known not to (`false`). Omit when unknown; absence is not `false`, and neither value establishes size or priority. |
@@ -211,13 +212,15 @@ apply to new reports; historical reports are not rewritten.
 
   | Evidence | Outcome |
   |---|---|
-  | `classification: version_not_in_range` or `not_imported`; a vendor not-affected statement; a shipped NVR at or past the fixed NVR | not affected. In an audit, a `not_affected` entry. In triage: `version_not_in_range` or `not_imported` (the claim is wrong) is `false_positive` with `refute_reasons: ["bound_evidence"]`; a vendor not-affected statement or a fixed shipped NVR (a real issue that doesn't apply here) is verdict `not_affected`; both cite the artifact |
+  | `classification: version_not_in_range` or `not_imported`; a vendor not-affected statement; a shipped NVR at or past the fixed NVR | not affected. In an audit, a `not_affected` entry. In triage: `version_not_in_range` or `not_imported` (the claim is wrong) is `false_positive` with `refute_reasons: ["bound_evidence"]`, unless the finding's `dependency.gap` is `undetermined` (the row doesn't settle it, so triage's cited votes decide); a vendor not-affected statement or a fixed shipped NVR (a real issue that doesn't apply here) is verdict `not_affected`; both cite the artifact |
   | Code citations showing a precondition or control that changes how the vulnerability can be exploited here | triage proposes Environmental metrics as the finding's `challenged_vector`, each modified metric citing its evidence. The severity changes only when Core scores that vector with the CVSS calculator and admits it (remediation plan step 7); until then the band stands |
   | A live-validation result | the validation's verdict, at the band of the vector it records |
   | A challenge to the vector: changed metrics, up or down, each citing its producer's own evidence (triage: a `file:line` citation the lint verifies or a bound impact row, by the recorded artifact's id; validation: a step of the same run; fuzzing: the crasher's reproducer) | the contracts `challenged_vector`, built by `python3 -m traust.cli reporting challenge-vector`, which states no score or band: for a finding not backed by an advisory, a corrected Base vector; for an advisory-backed finding, an Environmental vector, since the published Base vector stands. Core scores the proposed vector with the calculator and admits it only on that evidence (remediation plan step 7); an admitted raise applies at once and a lowering waits for a person's countersign. No producer states a severity beside it. A metric marked `unsettled` is the first one to test |
 
   An audit applies the first row itself, recording the match as not
-  affected (see the next section); the code-citation and validation rows
+  affected (see the next section), except on a match the adjudicator files
+  with `dependency.gap: undetermined`: that row doesn't settle it, so it
+  stays a finding unless vendor evidence eliminates it; the code-citation and validation rows
   belong to triage, live validation and fuzzing. `likely_affected`, `inconclusive`,
   and `not_observed` at any evidence level are not evidence for any of these.
   govulncheck's symbol-level `not_observed` means no call path was found to
@@ -247,12 +250,36 @@ are traust-contracts' own: the `finding.dependency` block, the
 1. **Where a match comes from.** An advisory match comes from a
    deterministic scanner: the OSV pre-scan, `sbom-grype`, govulncheck, or an
    image package list. Copy `advisory`, `module`, `ecosystem`,
-   `installed_version`, `vulnerable_range`, `fixed_version` and scores from
-   its output; never type them. A CVE you recall that no scanner matched
-   goes in `dependency_audit` as a lead naming the missing scanner evidence.
-   - **Correlate before filing:** matches with the same advisory (or alias),
-     ecosystem, module and installed version are one match. File one
-     finding, or one `not_affected` entry, citing every scanner's output.
+   `installed_version`, `vulnerable_range`, `fixed_version`, `purl` (when the
+   tool gives one) and scores from its output; never type them. A CVE you
+   recall that no scanner matched goes in `dependency_audit` as a lead
+   naming the missing scanner evidence.
+   - **Correlate before filing:** group the deterministic matches by
+     canonical advisory (an alias the advisory's record lists is that
+     advisory), ecosystem, package name, distribution where the ecosystem
+     has one, fork marker (`dependency.fork`), and installed version. Each
+     group is one finding, or one `not_affected` entry, citing every
+     contributing tool and every location it reported.
+     - **Package name and distribution.** The package name is the
+       ecosystem's own form, its package-URL namespace included: a Go
+       module path, an npm scope (`@scope/name`), a Maven `group:artifact`.
+       A distro package's (rpm, deb, apk) namespace is its
+       **distribution**, not part of its name: `pkg:rpm/distro-a/libfoo`
+       and `pkg:rpm/distro-b/libfoo` share the name `libfoo` and are two
+       groups. The `purl` you copy is what records the distribution.
+     - **Two advisories are two groups**, even on one manifest line: two
+       CVEs matched against one `go.mod` require are two findings.
+     - **Conflicting ranges stay in the group.** When the tools' ranges
+       disagree for the installed version, the group is one finding citing
+       both ranges (the step 3 table), never split or dropped.
+     - **Never infer a package or distribution from a bare advisory ID.** A
+       match that names no package is a `dependency_audit` lead, not a
+       group member.
+     - **The installed version scopes this report only.** It decides what
+       applies within the report; it isn't the finding's identity in
+       traust-core, which spans assessments (repository, canonical advisory,
+       package, distribution and fork). Two installed versions of one
+       package are two groups here and one Core finding.
    - **An installed version is required:** a candidate whose version isn't
      an installed version (OSV `version_basis: manifest-floor` or
      `resolved`) isn't a match yet. Record it in `dependency_audit` with a
@@ -283,21 +310,47 @@ are traust-contracts' own: the `finding.dependency` block, the
      package undecided. Pass the OSV pre-scan's `--out`, grype's JSON over
      the commit's (or the image's) SBOM, and govulncheck's candidates,
      whichever ran.
-   - **Copy its output; never re-judge it.** The one change you make is a
+   - **Copy its output; never re-judge it.** You make two changes. The
+     first adds identity: the adjudicator's block carries no `purl`, so add
+     the matched tool's `purl` to each copied block, finding and
+     `not_affected` entry alike, whenever the tool gave one (for a distro
+     package it is the only record of the distribution, step 1). The
+     second is a
      vendor elimination (step 3's vendor row), which the adjudicator can't
      make yet: a finding it files may move to `not_affected` only on a
      vendor not-affected statement or a fixed NVR in the tool data, cited in
      the entry's `reference`. Move its `dependency` block without
      `classification` (the contract refuses a vendor entry that carries
-     `affected`, `likely_affected`, `inconclusive` or `not_observed`); name
-     the impact row in the `rationale` as context. No other finding moves.
-     - Each `findings[]` entry is one finding at the published score. Its
-       `dependency` block goes on the finding verbatim. File it unverified
-       when `unverified` is true, name its `gap` in the description, cite
+     `affected`, `likely_affected`, `inconclusive` or `not_observed`) and
+     without `gap` (the contract refuses a `not_affected` entry carrying
+     one); name the impact row in the `rationale` as context. No other
+     finding moves.
+     - Each `findings[]` entry is one finding at the published score, with
+       `advisory_backed: true`. Its `dependency` block goes on the finding
+       verbatim, `gap` included: `gap: undetermined` beside a
+       `version_not_in_range` or `not_imported` classification is the
+       adjudicator saying the row doesn't settle the match (the sources'
+       ranges disagree on the installed version, the advisory's other
+       ecosystems have no coverage rule, or the row contradicts the
+       in-range installed version), so its row alone never eliminates it;
+       only vendor evidence can (the vendor elimination above: step 3's
+       vendor row, the block moved without `classification` and `gap`).
+       File it unverified when `unverified` is true, name the entry's own
+       `gap` (beside `dependency`) in the description, cite
        its `range_conflict` statements and `govulncheck_trace`, and cite
        `core_finding_id` in `source_findings`.
      - Each `not_affected[]` entry is the report's `not_affected` entry,
        verbatim.
+     - **Its results name no distribution.** When the tools' purls name
+       one package in two distributions, a result for that package stands
+       for both, so it decides neither: file each distribution's match as
+       its own finding at the published score, unverified, never as a
+       `not_affected` entry on that result. Its block is that match's own
+       tool data (`advisory`, `module`, `ecosystem`, `installed_version`,
+       the tool's ranges, and that distribution's `purl`), never the
+       result's `classification`, `evidence_level`, `impact_artifact` or
+       `gap`, which can't say which distribution they describe; the
+       description names the result as context.
      - Each `dependency_audit[]` lead is a `dependency_audit` entry with a
        `coverage_gaps` entry naming its `reason`: no installed version, or
        an advisory id, ecosystem or package the adjudicator couldn't read.
@@ -351,7 +404,7 @@ are traust-contracts' own: the `finding.dependency` block, the
 
    | Evidence | Outcome |
    |---|---|
-   | `classification: version_not_in_range` or `not_imported` | **Not affected** |
+   | `classification: version_not_in_range` or `not_imported` | **Not affected**, unless the evidence doesn't settle it (the next rows, and an advisory whose other ecosystems have no coverage rule): then a finding whose `dependency` carries `gap: undetermined` |
    | A vendor not-affected statement for the shipped product, or a fixed NVR at or before the shipped NVR, in the tool data (grype's Red Hat security data, a VEX document impact-analysis recorded) | **Not affected**, by the audit: the adjudicator doesn't read vendor data yet, so cite the statement in `reference` (step 4) |
    | `classification: affected` | A finding at the published score, citing the row's evidence: its govulncheck trace when present, else what the row records (feature-pattern matches, for example) |
    | `classification: likely_affected`, `inconclusive`, or `not_observed` at any evidence level (govulncheck's "no call path" is evidence, not proof) | A finding at the published score, unverified, with the row's evidence attached |
@@ -359,9 +412,12 @@ are traust-contracts' own: the `finding.dependency` block, the
    | No row (the run failed, the commit isn't the shipped source, or impact-analysis doesn't cover the ecosystem or surface) | A finding at the published score, unverified, with the gap named |
 
    Every filed advisory finding carries no validity answer (omit
-   `validation_status`) and a `dependency` block. The block holds
+   `validation_status`), `advisory_backed: true` and a `dependency` block,
+   whether the adjudicator or vendor data filed it. The block holds
    `advisory`, `module`, `ecosystem`, `installed_version`,
-   `vulnerable_range` and `fixed_version`. When a row exists, it also holds
+   `vulnerable_range` and `fixed_version`, plus the tool's `purl` when it
+   gave one (for a distro package, the only record of its distribution,
+   step 1). When a row exists, it also holds
    the row's `classification`, `evidence_level` and an `impact_artifact`
    pointing at the row. When none exists, the description states the
    skipped or failed reason and the coverage gap. Test or dev scope and

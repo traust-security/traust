@@ -595,7 +595,10 @@ def verify_sweep(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--impact-filter",
         type=Path,
-        help="scope to affected/likely_affected repos in impact export",
+        help=(
+            "scope to repos the impact export leaves filed: any row but "
+            "version_not_in_range/not_imported, or an open Core finding for the advisory"
+        ),
     )
     ap.add_argument("-o", "--out", type=Path, help="write the JSON here instead of stdout")
     args = ap.parse_args(argv)
@@ -633,6 +636,15 @@ def verify_sweep(argv: list[str] | None = None) -> int:
                 for row in impact.repos
                 if row.classification not in ELIMINATING_CLASSIFICATIONS
             }
+            # an eliminating row alone isn't proof: the adjudicator files a match its row
+            # doesn't settle (dependency.gap: undetermined), so a repository whose rows all
+            # eliminate stays in scope while Core holds an open finding for this advisory
+            eliminated = {row.repository_url for row in impact.repos} - wanted
+            candidates = {id_: repo for id_, repo in repos.items() if repo.url in eliminated}
+            wanted |= {
+                candidates[id_].url
+                for id_ in _holding_open_advisory_findings(services, candidates, impact)
+            }
             repos = {id_: repo for id_, repo in repos.items() if repo.url in wanted}
         sweep = services.verification.sweep(list(repos), args.include_branches)
         doc: dict[str, Any] = sweep.model_dump(mode="json")
@@ -645,6 +657,38 @@ def verify_sweep(argv: list[str] | None = None) -> int:
         return _emit(json.dumps(doc, indent=2), args.out)
 
     return run(call)
+
+
+def _holding_open_advisory_findings(
+    services: Any, candidates: dict[uuid.UUID, Repository], impact: ImpactExport
+) -> set[uuid.UUID]:
+    """The candidate repositories with an open finding Core links to the advisory: a filed
+    match, whatever its impact row says. The findings the export's rows name are read first,
+    in one call; only repositories none of those settle are read in full, in one batched
+    call for all of them, never one listing per repository."""
+    if not candidates:
+        return set()
+    urls = {repo.url for repo in candidates.values()}
+    named = {
+        row.finding_id
+        for row in impact.repos
+        if row.finding_id is not None and row.repository_url in urls
+    }
+    held = {
+        view.finding.repository_id
+        for view in (services.findings.list_by_ids(named) if named else [])
+        if view.finding.repository_id in candidates
+        and view.finding.advisory_id == impact.advisory_id
+        and view.is_open()
+    }
+    rest = [id_ for id_ in candidates if id_ not in held]
+    if rest:
+        held |= {
+            repository_id
+            for repository_id, views in services.findings.all_in(rest).items()
+            if any(v.finding.advisory_id == impact.advisory_id and v.is_open() for v in views)
+        }
+    return held
 
 
 def verify_prepare(argv: list[str] | None = None) -> int:

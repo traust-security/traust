@@ -505,8 +505,9 @@ scope the newest packet for a member wins. Without `-o` JSON is printed to stdou
 An unknown advisory fails; a known advisory with no analyses exports empty rows.
 
 `traust remediation verify-sweep --impact-filter <path>` consumes this export,
-retaining repositories with an affected/likely row and intersecting any explicit
-repository/product scope. Nonmatching or empty filters produce no work, never
+retaining repositories with any row other than `version_not_in_range` or
+`not_imported`, or an open Core finding for the advisory, and intersecting any
+explicit repository/product scope. Nonmatching or empty filters produce no work, never
 the whole fleet. Do not pass the counts-only `impact analyze` response or a
 single native artifact as this advisory-wide filter.
 

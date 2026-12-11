@@ -6,6 +6,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from traust_core.v1.models.common import Provenance
@@ -191,3 +192,79 @@ def test_the_filter_keeps_every_classification_that_stays_filed(
     target = tmp_path / "only.json"
     target.write_text(json.dumps(exported))
     assert repositories(sweep(home, "--impact-filter", str(target))) == ({SAFE} if kept else set())
+
+
+def test_an_eliminating_row_keeps_a_repository_that_holds_an_open_advisory_finding(
+    home: Path, tmp_path: Path
+) -> None:
+    """An eliminating row alone is no proof: the adjudicator files a match its row doesn't
+    settle (dependency.gap: undetermined, contracts#213). A repository whose rows all
+    eliminate stays in verification scope while Core holds an open finding for the advisory;
+    one with no such finding stays out (traust#501)."""
+    record_fleet(home, tmp_path)
+    rc, text = run(impact.export, home, LODASH.identifier)
+    assert rc == 0
+    exported = json.loads(text)
+    for row in exported["repos"]:  # every row eliminates; only AFFECTED holds a filed finding
+        row["classification"] = "version_not_in_range"
+    target = tmp_path / "all-eliminating.json"
+    target.write_text(json.dumps(exported))
+    assert repositories(sweep(home, "--impact-filter", str(target))) == {AFFECTED}
+    assert repositories(sweep(home, "--impact-filter", str(target), "--repo-url", SAFE)) == set()
+    # AFFECTED is kept for the open finding Core files for its affected row, not by accident
+    services = impact._core(home).services()
+    affected = services.portfolio.find_repository(AFFECTED)
+    assert affected is not None and affected.id is not None
+    known = services.exposure.find_advisory(LODASH.identifier)
+    assert known is not None
+    export = ImpactExport.model_validate(exported)
+    assert remediation._holding_open_advisory_findings(
+        services, {affected.id: affected}, export
+    ) == {affected.id}
+
+
+def test_the_open_finding_check_reads_findings_in_two_batched_calls() -> None:
+    """qodo-code-review "Fleet-wide sweeps scan every repo's findings": the check listed every
+    eliminated repository's open findings page by page, one listing per repository. Now the
+    findings the export's rows name in scope are read in one call (qodo-for-traust-sci
+    a4e8b485: never a row outside the candidates), and only repositories those don't settle are
+    read in full, in one batched call."""
+    from types import SimpleNamespace
+
+    advisory = uuid.uuid4()
+    settled, unsettled, clean = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    named = uuid.uuid4()
+
+    def view(repository: uuid.UUID, open_: bool, advisory_id: uuid.UUID = advisory) -> Any:
+        finding = SimpleNamespace(repository_id=repository, advisory_id=advisory_id)
+        return SimpleNamespace(finding=finding, is_open=lambda: open_)
+
+    calls: list[tuple[str, object]] = []
+
+    class Findings:
+        def list(self, *args: object) -> None:
+            pytest.fail("no per-repository listing")
+
+        def list_by_ids(self, ids: object) -> list[Any]:
+            calls.append(("list_by_ids", set(ids)))  # type: ignore[call-overload]
+            return [view(settled, True)]
+
+        def all_in(self, repository_ids: object) -> dict[uuid.UUID, list[Any]]:
+            calls.append(("all_in", set(repository_ids)))  # type: ignore[call-overload]
+            return {
+                unsettled: [view(unsettled, False), view(unsettled, True)],
+                clean: [view(clean, True, uuid.uuid4())],
+            }
+
+    outside = uuid.uuid4()  # a row of a repository out of scope: its finding is never read
+    rows = [
+        SimpleNamespace(finding_id=named, repository_url=str(settled)),
+        SimpleNamespace(finding_id=None, repository_url=str(unsettled)),
+        SimpleNamespace(finding_id=uuid.uuid4(), repository_url=str(outside)),
+    ]
+    export = SimpleNamespace(repos=rows, advisory_id=advisory)
+    services = SimpleNamespace(findings=Findings())
+    candidates = {r: SimpleNamespace(url=str(r)) for r in (settled, unsettled, clean)}
+    held = remediation._holding_open_advisory_findings(services, candidates, export)
+    assert held == {settled, unsettled}
+    assert calls == [("list_by_ids", {named}), ("all_in", {unsettled, clean})]

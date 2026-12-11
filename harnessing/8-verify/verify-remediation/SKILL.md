@@ -247,9 +247,10 @@ Examples:
    skill itself: `--tier T1[,T2…]` limits execution to the named tiers,
    `--limit N` caps the number of repos verified this run,
    `--impact-filter <path>` is passed through to `traust remediation
-   verify-sweep` and scopes the sweep to repositories with an `affected`
-   or `likely_affected` row in an `ImpactExport` JSON view from
-   `traust impact export` (see `/impact-analysis`).
+   verify-sweep` and scopes the sweep to the repositories an `ImpactExport`
+   JSON view from `traust impact export` leaves filed (see
+   `/impact-analysis`): any row other than `version_not_in_range` or
+   `not_imported`, or an open Core finding for the advisory (Step 1b).
 
 ```
 /verify-remediation full-sweep
@@ -1338,7 +1339,10 @@ The adapter reads the exported `.repos` classifications and keeps the
 repository URL of every row that stays a filed finding (`affected`,
 `likely_affected`, `not_observed`, `inconclusive`), once each. Only
 `version_not_in_range` and `not_imported` eliminate a match, so only they
-leave a repository out ([report structure](../../../docs/report-structure.md)). Distinct modules,
+leave a repository out ([report structure](../../../docs/report-structure.md)), and
+even then not while Core holds an open finding for the advisory on that
+repository: the adjudicator files a match such a row doesn't settle
+(`dependency.gap: undetermined`), and a filed match is verified. Distinct modules,
 versions and commits retain their evidence in the export; any qualifying
 row includes its repository. This filter intersects any explicit
 `--repo-url`/`--product` scope. An empty intersection is an empty worklist,
