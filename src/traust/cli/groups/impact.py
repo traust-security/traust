@@ -43,6 +43,12 @@ IMPACT: dict[str, object] = {
         "Record a repository head's dependency SBOM from its manifests (the manifest_sbom asset).",
         "manifest_sbom",
     ),
+    "evidence": passthrough_op(
+        "impact",
+        "Analyse every advisory a repository's tracked commits still need a verdict for "
+        "(the impact_evidence asset).",
+        "evidence",
+    ),
     "below-range-scan": passthrough_op(
         "impact",
         "Record a repository head's below-range packets (the below_range_packets asset).",

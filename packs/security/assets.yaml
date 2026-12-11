@@ -213,9 +213,10 @@ assets:
   # code is already there. Packets are deterministic facts; only the review decides (D1, D4).
   # NEED(router): routing when repo_state shows dependency changes needs a manifest-change signal.
   manifest_sbom:  # ExposureService.record_manifest_sbom through traust.ops.materializers
-    # Every tracked head's dependency SBOM (each attached branch line's latest commit), from
-    # its manifests (the forge archive, only the files syft reads, capped). A head that already
-    # has one is a lookup, not a fetch, so the daily trigger only fetches where heads moved.
+    # Every tracked commit's dependency SBOM (each branch line's latest commit and every commit
+    # a release ships), from its manifests (the forge archive, only the files syft reads,
+    # capped). A commit whose current scan stands is a lookup, not a fetch; one an older
+    # coverage probe recorded is rescanned. The daily trigger only fetches where heads moved.
     # One archive is one forge call per unrecorded head, from the same bucket as repo_state;
     # pacing spreads the first full pass over ticks instead of a burst.
     run: [python3, -m, traust.cli, impact, manifest-sbom, --repo, "{repo_url}", --run-id, "{run_id}", --worker, "{worker}", --lease-generation, "{lease_generation}"]
@@ -227,6 +228,24 @@ assets:
     freshness: {fail: 72h}
     requires: {tools: [syft]}
     admission: {quota: {key: "forge:{host}", per_hour: 1000}, pacing: {per_tick: 30}}
+    runner: {labels: [deterministic]}
+
+  impact_evidence:  # ExposureService.evidence_due + prepare/record through traust.cli.impact
+    # Foundry P6: for each tracked commit, the advisories core says it still needs an analysis
+    # verdict for (in range on the manifest alone, or a recorded verdict the read can't use),
+    # analysed at that commit by every ready analyzer (govulncheck for go, source scans
+    # elsewhere) and recorded. Orders stay repository-scoped and carry no advisory; a commit
+    # with nothing due is never checked out. Deterministic: no model spend. Clones are the
+    # cost: govulncheck over a whole large tree (kubernetes) needs well over 13Gi.
+    run: [python3, -m, traust.cli, impact, evidence, --repo, "{repo_url}", --run-id, "{run_id}"]
+    params: {repo_url: HttpsRepoUrl}
+    partitions: dynamic:repo
+    deps: [manifest_sbom]
+    trigger: {every: 24h}
+    priority: 35
+    freshness: {fail: 72h}
+    # no `requires`: each analyzer's readiness gates it (a missing tool is a note on the row)
+    admission: {quota: {key: "forge:{host}", per_hour: 1000}, pacing: {per_tick: 10}}
     runner: {labels: [deterministic]}
 
   repo_checkout_refresh:  # RepoCheckoutService.refresh through traust.ops.materializers

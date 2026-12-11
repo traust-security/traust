@@ -48,7 +48,7 @@ from traust_core.v1.models.dependencies import (
     Version,
     parse_advisory_identifier,
 )
-from traust_core.v1.models.operations import AssetRequest, JobResult, OrderReason
+from traust_core.v1.models.operations import AssetRequest, DegradedKey, JobResult, OrderReason
 from traust_core.v1.models.values import GitSha, HttpsRepoUrl
 from traust_core.v1.models.vocabulary import (
     Ecosystem,
@@ -753,6 +753,82 @@ def manifest_sbom(argv: list[str] | None = None) -> int:
     core = _core(args.config_home)
     materializer = ManifestSbomMaterializer(core.services(), core.config.forge_hosts)
     return materialize_repository(args, materializer)
+
+
+class ImpactEvidenceMaterializer:
+    """`impact_evidence` (foundry P6): for each tracked commit of one inventory repository, the
+    advisories core says it still needs an analysis verdict for (`evidence_due`), analysed at
+    that commit with every ready analyzer and recorded. One checkout per commit, shared by its
+    advisories; orders carry no advisory. A commit whose analysis fails degrades the order,
+    never the rest; a commit with nothing due is never checked out."""
+
+    asset = "impact_evidence"
+
+    def __init__(self, core: Context, services: Services) -> None:
+        self._core, self._services = core, services
+
+    def materialize(self, request: AssetRequest) -> JobResult:
+        try:
+            url = HttpsRepoUrl.parse(request.partition or "", self._core.config.forge_hosts)
+        except (ValidationError, ValueError) as e:
+            print(f"run {request.run_id}: {OrderReason.BAD_REQUEST}: {e}", file=sys.stderr)
+            return JobResult.failed(OrderReason.BAD_REQUEST)
+        portfolio, exposure = self._services.portfolio, self._services.exposure
+        repo = portfolio.find_repository(url)
+        if repo is None or repo.id is None:
+            return JobResult.refused(OrderReason.NOT_FOUND)
+        written: list[str] = []
+        failed = 0
+        for head in portfolio.tracked_refs_of(repo.id):
+            if head.id is None:
+                continue
+            due = exposure.evidence_due(head.id)
+            if not due:
+                continue
+            checkout = _SharedCheckout(self._core, self._services)
+            try:
+                for identifier in due:
+                    record = exposure.find_advisory(identifier)
+                    if record is None or record.advisory_id is None:
+                        continue
+                    try:
+                        done = _analyze_commit(
+                            self._core,
+                            self._services,
+                            record.advisory_id,
+                            head.id,
+                            True,
+                            [],
+                            None,
+                            checkout,
+                        )
+                    except (TraustError, OSError) as e:
+                        print(f"{identifier} at {head.sha}: {e}", file=sys.stderr)
+                        failed += 1
+                        continue
+                    written += [f"{identifier}@{head.sha}" for _ in done]
+            finally:
+                checkout.release()
+        if failed:
+            return JobResult.partly({DegradedKey.ERROR: failed}, tuple(written))
+        return JobResult.succeeded(written=tuple(written))
+
+
+def evidence(argv: list[str] | None = None) -> int:
+    ap = _parser(
+        "evidence",
+        "The impact_evidence asset's materializer: every advisory each tracked commit of an "
+        "inventory repository still needs an analysis verdict for, analysed there and recorded. "
+        "Prints the JobResult; its outcome is the exit code.",
+    )
+    ap.add_argument("--repo", required=True, help="https URL of an inventory repository")
+    ap.add_argument("--run-id", default=MANUAL, help="the run order this analysis is for")
+    args = ap.parse_args(argv)
+    core = _core(args.config_home)
+    request = AssetRequest(
+        asset=ImpactEvidenceMaterializer.asset, run_id=args.run_id, partition=args.repo
+    )
+    return answer(ImpactEvidenceMaterializer(core, core.services()).materialize(request))
 
 
 def below_range_scan(argv: list[str] | None = None) -> int:
