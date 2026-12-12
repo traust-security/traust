@@ -86,7 +86,7 @@ RUN python3 -m pip install --no-cache-dir --require-hashes --no-deps \
 # traust is an editable install of its source tree, so it finds harnessing/ and
 # packs/ the way a checkout does.
 ARG TRAUST_REF=e83e2dea1678160fc296e82b0a3e3e2487189e56
-ARG TRAUST_CORE_REF=ad34f2cd5d60eb47fcc489cc00e92faef47b782b
+ARG TRAUST_CORE_REF=51176a1a2d52555edddbc165872a588cec33275a
 ARG TRAUST_CONTRACTS_REF=efcda7acf2d41fffd2349685d8f11bb4d8c1301c
 ARG TRAUST_LEDGER_REF=95fd75ed9b7f548322f528f1fd99263ed6733960
 COPY container/requirements-traust.txt container/requirements-build.txt container/requirements-editable.txt /tmp/
