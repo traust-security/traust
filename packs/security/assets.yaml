@@ -216,14 +216,14 @@ assets:
     # Every tracked commit's dependency SBOM (each branch line's latest commit and every commit
     # a release ships), from its manifests (the forge archive, only the files syft reads,
     # capped). A commit whose current scan stands is a lookup, not a fetch; one an older
-    # coverage probe recorded is rescanned. The daily trigger only fetches where heads moved.
+    # coverage probe recorded is rescanned. The hourly trigger only fetches where heads moved.
     # One archive is one forge call per unrecorded head, from the same bucket as repo_state;
     # pacing spreads the first full pass over ticks instead of a burst.
     run: [python3, -m, traust.cli, impact, manifest-sbom, --repo, "{repo_url}", --run-id, "{run_id}", --worker, "{worker}", --lease-generation, "{lease_generation}"]
     params: {repo_url: HttpsRepoUrl}
     partitions: dynamic:repo
     deps: [repo_state]
-    trigger: {every: 24h}
+    trigger: {every: 1h}
     priority: 25
     freshness: {fail: 72h}
     requires: {tools: [syft]}
@@ -241,7 +241,7 @@ assets:
     params: {repo_url: HttpsRepoUrl}
     partitions: dynamic:repo
     deps: [manifest_sbom]
-    trigger: {every: 24h}
+    trigger: {every: 1h}
     priority: 35
     freshness: {fail: 72h}
     # no `requires`: each analyzer's readiness gates it (a missing tool is a note on the row)

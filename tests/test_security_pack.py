@@ -37,6 +37,14 @@ def test_the_security_pack_loads_and_every_source_asset_has_a_cadence() -> None:
     assert all(assets[name]["trigger"].get("every") is not None for name in sources)
 
 
+def test_due_filtered_materializers_tick_every_hour() -> None:
+    """Both are due-filtered: a tick with nothing due does no fetch or checkout,
+    so the hour costs at most a due-query per repository."""
+    assets = _assets()
+    for name in ("manifest_sbom", "impact_evidence"):
+        assert assets[name]["trigger"].get("every") == "1h", name
+
+
 DIRECT_PLANNED = {
     "external_report_audit": ["repo_state"],
     "external_report_validation": ["external_report_audit"],
