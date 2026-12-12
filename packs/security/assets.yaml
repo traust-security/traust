@@ -237,7 +237,7 @@ assets:
     # elsewhere) and recorded. Orders stay repository-scoped and carry no advisory; a commit
     # with nothing due is never checked out. Deterministic: no model spend. Clones are the
     # cost: govulncheck over a whole large tree (kubernetes) needs well over 13Gi.
-    run: [python3, -m, traust.cli, impact, evidence, --repo, "{repo_url}", --run-id, "{run_id}"]
+    run: [python3, -m, traust.cli, impact, evidence, --repo, "{repo_url}", --run-id, "{run_id}", --worker, "{worker}", --lease-generation, "{lease_generation}"]
     params: {repo_url: HttpsRepoUrl}
     partitions: dynamic:repo
     deps: [manifest_sbom]
