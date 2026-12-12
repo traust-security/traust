@@ -98,7 +98,11 @@ def test_only_claim_bound_doors_receive_the_original_generation() -> None:
     for name, asset in _assets().items():
         run = asset.get("run", [])
         door = tuple(run[3:5])
-        needs_worker = door in {("portfolio", "observe"), ("impact", "manifest-sbom")}
+        needs_worker = door in {
+            ("portfolio", "observe"),
+            ("impact", "manifest-sbom"),
+            ("impact", "evidence"),
+        }
         bound = needs_worker or door == ("portfolio", "event-validate")
         if door == ("session", "run"):
             skill = run[run.index("--skill") + 1]

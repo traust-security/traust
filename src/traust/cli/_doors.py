@@ -34,7 +34,20 @@ from traust_core.v1.models.vocabulary import Ecosystem, RefKind, SourceType
 from traust.context import Context, add_config_home_arg, load_recorder
 
 if TYPE_CHECKING:
-    from traust.ops.materializers import ManifestSbomMaterializer, RepoStateMaterializer
+    from typing import Protocol
+
+    class RepositoryMaterializer(Protocol):
+        """A pack asset that materializes one repository partition under a claim's lease."""
+
+        asset: str
+
+        def materialize(
+            self,
+            request: AssetRequest,
+            *,
+            worker: WorkerId | None = None,
+            lease_generation: int | None = None,
+        ) -> JobResult: ...
 
 
 def parser(group: str, op: str, about: str) -> argparse.ArgumentParser:
@@ -80,9 +93,7 @@ def add_materializer_lease_args(ap: argparse.ArgumentParser) -> None:
     add_lease_generation_arg(ap)
 
 
-def materialize_repository(
-    args: argparse.Namespace, materializer: ManifestSbomMaterializer | RepoStateMaterializer
-) -> int:
+def materialize_repository(args: argparse.Namespace, materializer: RepositoryMaterializer) -> int:
     """Bind deterministic repository writes as well as agent-written reports."""
     try:
         explicit = None if args.run_id == "manual" else uuid.UUID(args.run_id)
