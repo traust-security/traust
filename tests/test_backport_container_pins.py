@@ -59,7 +59,7 @@ def test_the_amalgamator_layer_is_the_complete_hash_pinned_set():
         "colorama": "0.4.6",
         "claude-agent-sdk": "0.2.161",
         "litellm": "1.103.9",
-        "anthropic": "1.13.0",
+        "anthropic": "2.20.0",
         "google-auth": None,
     }
     for name, version in top.items():
