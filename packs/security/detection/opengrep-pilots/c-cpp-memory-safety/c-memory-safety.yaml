@@ -1,0 +1,48 @@
+rules:
+  - id: traust-c-memory-safety-unbounded-scanf-array
+    languages: [c]
+    severity: WARNING
+    message: >-
+      A literal unbounded string conversion writes into this local character
+      array. Limit the field width to leave room for the terminator.
+    metadata:
+      cwe: ["CWE-120"]
+      category: memory-safety
+      confidence: HIGH
+      cert: [STR31-C]
+    patterns:
+      - pattern-either:
+          - pattern: scanf($FORMAT, $DEST)
+          - pattern: fscanf($INPUT, $FORMAT, $DEST)
+          - pattern: sscanf($INPUT, $FORMAT, $DEST)
+      - pattern-inside: |
+          char $DEST[$CAPACITY];
+          ...
+      # One unsuppressed conversion and one destination; don't infer argument
+      # positions in formats with escaped percents or multiple conversions.
+      - metavariable-regex:
+          metavariable: $FORMAT
+          regex: '^"[ \t]*(?:%s|%\[\^?(?:\][^\]"\\%]*|[^\]"\\%]+)\])[ \t]*"$'
+
+  - id: traust-c-memory-safety-adjacent-deref-after-free
+    languages: [c]
+    severity: WARNING
+    message: >-
+      This statement dereferences the same pointer immediately after it is
+      passed to free. Use the pointed-to value before releasing its storage.
+    metadata:
+      cwe: ["CWE-416"]
+      category: memory-safety
+      confidence: HIGH
+      cert: [MEM30-C]
+    patterns:
+      - pattern-either:
+          - pattern: |
+              free($PTR);
+              return *$PTR;
+          - pattern: |
+              free($PTR);
+              *$PTR = $VALUE;
+      - metavariable-regex:
+          metavariable: $PTR
+          regex: '^[A-Za-z_][A-Za-z0-9_]*$'

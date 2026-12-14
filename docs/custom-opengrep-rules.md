@@ -137,3 +137,22 @@ supposedly complete audit artifact.
 For selective per-rule supplemental activation, see the comments in
 [the allowlist template](../config/rule-pack-allowlist.example.yaml). The same
 complete-pack admission and human calibration requirements apply.
+
+### Optional C/C++ memory-safety pilot
+
+The [pilot rules and fixtures](../packs/security/detection/opengrep-pilots/c-cpp-memory-safety)
+are outside the default pack. Admit them from the Traust checkout before
+configuring `locations.opengrep_adopter_rules` in a pilot deployment:
+
+```bash
+python3 -m traust.cli sweep intake-rules \
+  packs/security/detection/opengrep-pilots/c-cpp-memory-safety \
+  --into ./accepted-c-cpp-memory-safety-v1
+```
+
+The rules cover one unbounded literal string conversion into a local C array,
+literal byte counts larger than fixed C/C++ character arrays, immediate
+same-pointer dereferences after `free` in C, and C++ string views stored from
+explicit temporary strings. They do not infer general buffer bounds, ownership,
+aliasing, or lifetimes. Review candidate matches on held-out C and C++ scans
+before considering any rule for the default pack.

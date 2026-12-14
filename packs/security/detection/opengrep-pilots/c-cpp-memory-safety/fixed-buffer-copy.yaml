@@ -1,0 +1,36 @@
+rules:
+  - id: traust-c-cpp-memory-safety-fixed-buffer-copy
+    languages: [c, cpp]
+    severity: WARNING
+    message: >-
+      This copy's literal byte count exceeds the declared capacity of the
+      destination character array. Bound the copy by the destination size.
+    metadata:
+      cwe: ["CWE-787"]
+      category: memory-safety
+      confidence: HIGH
+      cert: [ARR38-C]
+    patterns:
+      - pattern-either:
+          - pattern: memcpy($DEST, $SOURCE, $COUNT)
+          - pattern: std::memcpy($DEST, $SOURCE, $COUNT)
+          - pattern: memmove($DEST, $SOURCE, $COUNT)
+          - pattern: std::memmove($DEST, $SOURCE, $COUNT)
+      - pattern-either:
+          - pattern-inside: |
+              char $DEST[$CAPACITY];
+              ...
+          - pattern-inside: |
+              unsigned char $DEST[$CAPACITY];
+              ...
+      # Byte-sized elements and decimal literals only; don't infer layout,
+      # aliasing, or bounds from an unknown expression.
+      - metavariable-regex:
+          metavariable: $CAPACITY
+          regex: '^[1-9][0-9]*$'
+      - metavariable-regex:
+          metavariable: $COUNT
+          regex: '^[1-9][0-9]*$'
+      - metavariable-comparison:
+          metavariable: $COUNT
+          comparison: $COUNT > $CAPACITY

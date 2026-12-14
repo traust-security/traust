@@ -1,0 +1,21 @@
+// Parser-only fixtures; these functions are not executed.
+#include <cstring>
+
+void move_too_much(const unsigned char (&source)[12]) {
+    unsigned char destination[8];
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    std::memmove(destination, source, 12);
+}
+
+void move_at_capacity(const unsigned char (&source)[12]) {
+    unsigned char destination[8];
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    std::memmove(destination, source, 8);
+}
+
+void move_to_other_array(const unsigned char (&source)[12]) {
+    unsigned char small[8];
+    unsigned char destination[16];
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    std::memmove(destination, source, 12);
+}
