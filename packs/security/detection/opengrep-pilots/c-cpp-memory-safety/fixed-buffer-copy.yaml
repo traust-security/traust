@@ -2,6 +2,10 @@ rules:
   - id: traust-c-cpp-memory-safety-fixed-buffer-copy
     languages: [c, cpp]
     severity: WARNING
+    options:
+      # Ellipses between statements must not borrow a nested assignment.
+      go_deeper_stmt: false
+      vardef_assign: false
     message: >-
       This literal byte count exceeds the declared destination capacity.
       Verify that the callee copies that many bytes, and bound the copy by
@@ -53,28 +57,94 @@ rules:
                               ...
                             }
                     - focus-metavariable: $CALL
-          # Match local aliases by their qualified initializer and call in
-          # the same statement list, even when the alias has another name.
-          # The parser matches deduced auto through a type metavariable.
+          # Keep the declaration and use in the same statement list.
           - patterns:
-              - pattern-either:
-                  - pattern: |
-                      $TYPE $ALIAS = std::memcpy;
-                      ...
-                      $ALIAS($DEST, $SOURCE, $COUNT);
-                  - pattern: |
-                      $TYPE (*$ALIAS)(...) = std::memcpy;
-                      ...
-                      $ALIAS($DEST, $SOURCE, $COUNT);
-                  - pattern: |
-                      $TYPE $ALIAS = std::memmove;
-                      ...
-                      $ALIAS($DEST, $SOURCE, $COUNT);
-                  - pattern: |
-                      $TYPE (*$ALIAS)(...) = std::memmove;
-                      ...
-                      $ALIAS($DEST, $SOURCE, $COUNT);
-              - focus-metavariable: $DEST
+              - patterns:
+                  - pattern-either:
+                      - pattern: |
+                          $TYPE $ALIAS = std::$COPY;
+                          ...
+                          $ALIAS($DEST, $SOURCE, $COUNT);
+                      - pattern: |
+                          $TYPE $ALIAS = &std::$COPY;
+                          ...
+                          $ALIAS($DEST, $SOURCE, $COUNT);
+                      - pattern: |
+                          $TYPE (*$ALIAS)(...) = std::$COPY;
+                          ...
+                          $ALIAS($DEST, $SOURCE, $COUNT);
+                      - pattern: |
+                          $TYPE (*$ALIAS)(...) = &std::$COPY;
+                          ...
+                          $ALIAS($DEST, $SOURCE, $COUNT);
+                      - pattern: |
+                          $TYPE $ALIAS = std::$COPY;
+                          ...
+                          $RESULT_TYPE $RESULT = <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
+                      - pattern: |
+                          $TYPE $ALIAS = &std::$COPY;
+                          ...
+                          $RESULT_TYPE $RESULT = <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
+                      - pattern: |
+                          $TYPE (*$ALIAS)(...) = std::$COPY;
+                          ...
+                          $RESULT_TYPE $RESULT = <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
+                      - pattern: |
+                          $TYPE (*$ALIAS)(...) = &std::$COPY;
+                          ...
+                          $RESULT_TYPE $RESULT = <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
+                  - focus-metavariable: $DEST
+              - metavariable-regex:
+                  metavariable: $COPY
+                  regex: '^(memcpy|memmove)$'
+              # Exclude an exact use after a direct assignment to a defined
+              # wrapper, not an unknown function pointer or a conditional write.
+              - pattern-not:
+                  patterns:
+                    - pattern-either:
+                        - pattern: |
+                            void *$WRAPPER(...) { ... }
+                            ...
+                            $RET $FUNC(...) {
+                              ...
+                              $ALIAS = $WRAPPER;
+                              ...
+                              $ALIAS($DEST, $SOURCE, $COUNT);
+                              ...
+                            }
+                        - pattern: |
+                            void *$WRAPPER(...) { ... }
+                            ...
+                            $RET $FUNC(...) {
+                              ...
+                              $ALIAS = $WRAPPER;
+                              ...
+                              $RESULT_TYPE $RESULT = <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
+                              ...
+                            }
+                    # Preserve candidates when the name is shadowed by a
+                    # parameter or a later direct assignment is present.
+                    - pattern-not:
+                        pattern-either:
+                          - pattern: |
+                              void *$WRAPPER(...) { ... }
+                              ...
+                              $RET $FUNC(..., $PARAM (*$WRAPPER)(...), ...) { ... }
+                          - pattern: |
+                              void *$WRAPPER(...) { ... }
+                              ...
+                              $RET $FUNC(..., $PARAM $WRAPPER, ...) { ... }
+                          - pattern: |
+                              void *$WRAPPER(...) { ... }
+                              ...
+                              $RET $FUNC(...) {
+                                ...
+                                $ALIAS = $WRAPPER;
+                                ...
+                                $ALIAS = $NEXT;
+                                ...
+                              }
+                    - focus-metavariable: $DEST
       - pattern-either:
           - pattern-inside: |
               char $DEST[$CAPACITY];

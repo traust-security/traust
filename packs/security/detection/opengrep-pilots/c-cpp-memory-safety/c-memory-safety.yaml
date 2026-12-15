@@ -89,14 +89,26 @@ rules:
                       $CALL;
                       ...
                     }
-                - pattern: |
-                    static void $CALLBACK(void *$ARG) { (void)$ARG; }
-                    ...
-                    $RET $FUNC($INPUT_TYPE *$PTR) {
-                      $TYPE (*free)(...) = $CALLBACK;
-                      $CALL;
-                      ...
-                    }
+                - patterns:
+                    - pattern: |
+                        static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                        ...
+                        $RET $FUNC(...) {
+                          $TYPE (*free)(...) = $CALLBACK;
+                          $CALL;
+                          ...
+                        }
+                    # A same-named parameter can shadow the no-op.
+                    - pattern-not:
+                        pattern-either:
+                          - pattern: |
+                              static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                              ...
+                              $RET $FUNC(..., $PARAM (*$CALLBACK)(...), ...) { ... }
+                          - pattern: |
+                              static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                              ...
+                              $RET $FUNC(..., $PARAM $CALLBACK, ...) { ... }
             - focus-metavariable: $CALL
       - metavariable-regex:
           metavariable: $PTR

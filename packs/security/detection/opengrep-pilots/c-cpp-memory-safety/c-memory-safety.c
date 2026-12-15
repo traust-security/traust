@@ -175,6 +175,20 @@ int read_after_local_callback(int *value) {
     return *value;
 }
 
+int read_after_local_callback_with_extra(int *value, int extra) {
+    void (*free)(void *) = preserve_storage;
+    // ok: traust-c-memory-safety-adjacent-deref-after-free
+    free(value);
+    return *value;
+}
+
+int read_after_shadowing_local_callback(int *value, void (*preserve_storage)(void *)) {
+    void (*free)(void *) = preserve_storage;
+    // ruleid: traust-c-memory-safety-adjacent-deref-after-free
+    free(value);
+    return *value;
+}
+
 int read_after_free_alias(int *value) {
     void (*release)(void *) = free;
     void (*free)(void *) = release;
