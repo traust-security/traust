@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -379,6 +380,13 @@ def call_rule_lane(args) -> int:
     try:
         core = load(args.config_home)
         out = args.out or _required(lambda: progress_tracker_dir(core)) / "metrics" / "rule-mining"
+    except SystemExit as e:
+        # the startup doors refuse with SystemExit(2) after printing their diagnostic —
+        # answer with a failed JobResult, keep letting every other exit propagate
+        if e.code != 2:
+            raise
+        _answer_lane(True)
+        return 2
     except Exception as e:  # a config/startup failure answers with a JobResult, not a traceback
         print(f"ERROR: {e}", file=sys.stderr)
         _answer_lane(True)
@@ -395,24 +403,29 @@ def call_rule_lane(args) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         _answer_lane(True)
         return 2
-    out = out.resolve()
-    for stage in lane.stages:
-        if stage.status == StageStatus.FAILED:
-            print(
-                f"[{stage.stage}] FAILED (rc {stage.returncode}): {stage.summary[:400]}",
-                file=sys.stderr,
-            )
-        else:
-            print(f"[{stage.stage}] {stage.summary}")
-    if lane.mining is not None:
-        _write_mining(out, lane)
-    if lane.delta is None or lane.delta_report is None:
+    try:
+        out = out.resolve()
+        for stage in lane.stages:
+            if stage.status == StageStatus.FAILED:
+                print(
+                    f"[{stage.stage}] FAILED (rc {stage.returncode}): {stage.summary[:400]}",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"[{stage.stage}] {stage.summary}")
+        if lane.mining is not None:
+            _write_mining(out, lane)
+        if lane.delta is None or lane.delta_report is None:
+            _answer_lane(True)
+            return lane.exit_code
+        (out / "lane-delta.json").write_text(
+            lane.delta.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        (out / "lane-delta.md").write_text(lane.delta_report, encoding="utf-8")
+    except OSError as e:
+        print(f"ERROR: the lane's artifacts could not be written to {out}: {e}", file=sys.stderr)
         _answer_lane(True)
-        return lane.exit_code
-    (out / "lane-delta.json").write_text(
-        lane.delta.model_dump_json(indent=2) + "\n", encoding="utf-8"
-    )
-    (out / "lane-delta.md").write_text(lane.delta_report, encoding="utf-8")
+        return 2
     d = lane.delta
     growth = f" ({d.tp_corpus.growth:+d})" if d.tp_corpus.growth is not None else ""
     attention = "; ".join(d.attention.reasons) if d.attention.needed else "none"
@@ -431,9 +444,18 @@ def _write_mining(out: Path, lane: RuleLane) -> None:
     out.mkdir(parents=True, exist_ok=True)
     # Stream the corpus write: 32k+ confirmed TPs materialized at once measurably grew the
     # lane's peak memory (the claim pods OOM-kill at 3Gi) — one line at a time keeps it bounded.
-    with (out / "tp-corpus.jsonl").open("w", encoding="utf-8") as handle:
-        for tp in lane.mining.corpus:
-            handle.write(tp.model_dump_json() + "\n")
+    # The published file is replaced atomically only after the temp file is complete, so an
+    # interrupted run never leaves an empty or partial corpus for the calibration consumer.
+    corpus = out / "tp-corpus.jsonl"
+    tmp = out / f".tp-corpus.jsonl.tmp.{os.getpid()}"
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            for tp in lane.mining.corpus:
+                handle.write(tp.model_dump_json() + "\n")
+        tmp.replace(corpus)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     (out / "rule-mining.json").write_text(lane.mining.model_dump_json(indent=2), encoding="utf-8")
     (out / "rule-mining.md").write_text(lane.mining_report, encoding="utf-8")
 
