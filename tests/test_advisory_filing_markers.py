@@ -27,8 +27,6 @@ AUDITS = {
     name: (HARNESSING_DIR / "3-audit" / name / "SKILL.md").read_text(encoding="utf-8")
     for name in ("secure-code-audit", "secure-container-audit", "secure-rpm-audit")
 }
-# the prepared item's own fork marker arrives once traust re-pins to traust-core#592
-CORE_ITEM_CARRIES_FORK = "fork" in TriageItem.model_fields
 
 
 def _flat(text: str) -> str:
@@ -900,12 +898,10 @@ def test_triage_reads_the_prepared_items_own_fork() -> None:
     assert "and `fork` (traust-core#592); 1b reads both" in shape
 
 
-@pytest.mark.xfail(
-    not CORE_ITEM_CARRIES_FORK,
-    strict=True,
-    reason="waits for the traust-core re-pin to #592, whose prepared triage items carry `fork`",
-)
 def test_cores_prepared_triage_item_carries_the_fork_the_skill_reads() -> None:
+    # the re-pin to traust-core c75d7b8e (#622, the fork identity split out of #592) is the
+    # floor: 1b reads the prepared item's own `fork`, so a Core without it fails here
+    assert "fork" in TriageItem.model_fields, "re-pin traust-core to c75d7b8e or later"
     fork = TriageItem.model_fields["fork"]
     assert fork.annotation is bool
     assert fork.default is False
