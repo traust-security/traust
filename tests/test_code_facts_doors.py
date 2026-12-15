@@ -171,15 +171,21 @@ def test_sanitizers_lists_candidates(facts, capsys, tmp_path):
     assert _json(capsys) == {"candidates": [CANDIDATE.model_dump(mode="json")]}
 
 
-@pytest.mark.parametrize(("extra", "offline"), [([], False), (["--offline"], True)])
-def test_fork_lag_reads_advisories_through_the_feeds_registry(
-    facts, capsys, tmp_path, extra, offline
-):
-    assert code_facts.fork_lag([str(tmp_path), *extra]) == 0
+def test_fork_lag_reads_advisories_through_the_feeds_registry(facts, capsys, tmp_path):
+    assert code_facts.fork_lag([str(tmp_path)]) == 0
     assert facts.calls[0][0] == "feeds"
-    assert facts.calls[1] == ("fork_lag", tmp_path, offline)
+    assert facts.calls[1] == ("fork_lag", tmp_path, False)
     doc = _json(capsys)
     assert (doc["fork_detected"], doc["network"]) == (True, "skipped")
+
+
+def test_offline_fork_lag_loads_no_deployment_context(facts, capsys, monkeypatch, tmp_path):
+    # stage 1 only: the context-free door fork-check uses, never the deployment's (5999e623)
+    monkeypatch.setattr(code_facts, "load", lambda home: pytest.fail("offline loaded context"))
+    monkeypatch.setattr(code_facts, "_fork_check_doc", lambda checkout: {"checkout": str(checkout)})
+    assert code_facts.fork_lag([str(tmp_path), "--offline"]) == 0
+    assert facts.calls == []
+    assert _json(capsys) == {"checkout": str(tmp_path)}
 
 
 def test_out_writes_the_file_and_prints_counts(facts, capsys, tmp_path):

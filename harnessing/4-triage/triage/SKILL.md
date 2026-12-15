@@ -49,6 +49,12 @@ allowed-tools:
   - Bash(python3 *traust* -m traust.cli triage record:*)
   - Bash(python3 *traust* -m traust.cli triage render:*)
   - Bash(python3 *traust* -m traust.cli impact export:*)
+  # 1c's fork check, exactly as 1c spells it: the installed traust entry point, a
+  # fixed executable and subcommand, with --repo as the only operand. Stage 1 of
+  # the fork detector, offline, JSON on stdout (or the answer a worker staged on
+  # the fresh clone). fork-check takes the checkout and nothing else (no --out,
+  # no --config-home), so a trailing argument the wildcard admits is refused.
+  - Bash(traust adapters fork-check:*)
   # the CVSS calculator door; only a vector matching the safe pattern (4b) is passed
   - Bash(python3 *traust* -m traust.cli reporting rate-cvss:*)
   # builds a challenged vector from cited metric changes (4b); it never states a score
@@ -117,7 +123,8 @@ harness scripts: `check_citations.py` (pre-vote gate, 2c),
 `query_index.py` (symbol index, 2d + verifiers),
 `traust triage check` (post-vote evidence lint on traust-core, 6b2),
 `traust reporting validate --schema triage --canonical-write`
-  (final serialized new-output contract gate, 6c), and traust-core's triage
+  (final serialized new-output contract gate, 6c), `traust adapters
+  fork-check` (1c's fork check: local fork signals only, stdout only), and traust-core's triage
 doors: `traust triage intake` (scanner output in, 1a), `traust triage
 prepare` (the input with precedents, 1a and 2g), `traust triage render`
 (deterministic Markdown, 6d) and `traust triage record` (decisions, 6e). The deterministic tools
@@ -304,9 +311,10 @@ envelope or a scanner report. Its root fields are `subject`, `findings`,
   `assessment_id` (the source assessment, nullable in the native DTO).
 - `findings`: native `FindingContext` (`baseline`, `precedents`).
 - `prepared_at`: Core's timestamp; `assessor`: Core's source assessor label.
-- `items[]`: native `finding`, `occurrence`, `locations`, `precedents`
-  and `stated` (each bound report row's `advisory_backed` and
-  `dependency`, traust-core#582); 1b reads it.
+- `items[]`: native `finding`, `occurrence`, `locations`, `precedents`,
+  and, once Core carries them, `stated` (each bound report row's
+  `advisory_backed` and `dependency`, traust-core#582) and `fork`
+  (traust-core#592); 1b reads both.
   `finding` supplies `id`, `repository_id`, `fingerprint`,
   `fingerprint_algo`, nullable `kind`, `title` and any native advisory fields;
   `occurrence` supplies its own `id`, `finding_id`, `assessment_id`,
@@ -462,7 +470,10 @@ row order, each with that row's `advisory_backed` and `dependency`
 block; one finding can bind several rows, such as two installed versions
 under one advisory): `dependency.gap` = `undetermined` when **any** entry's
 `dependency.gap` is `undetermined`; `advisory_backed` = true when any
-entry's `advisory_backed` is true. When the purl and `occurrence.rule`
+entry's `advisory_backed` is true; `dependency.fork` = true when the item's
+own `fork` is true (traust-core#592's `TriageItem.fork`; Core never
+serializes a `finding.fork`) or any entry's `dependency.fork` is true
+(traust-contracts#215). When the purl and `occurrence.rule`
 leave `dependency.advisory`, `.module`, `.installed_version`,
 `.ecosystem` or `distribution` unset, take each from the entries'
 `dependency` blocks only when every entry that has the field agrees on it
@@ -518,10 +529,12 @@ canonical):
 | `dependency.advisory` | `dependency.advisory`, `cve`, `cve_id`, `ghsa_id`, `osv_id`, `vulnerability_id`, `advisory_id` |
 | `dependency.module` | `dependency.module`, `package`, `package_name`, `pkg_name` |
 | `dependency.installed_version` | `dependency.installed_version`, `version`, `pkg_version`, `found_version` |
-| `dependency.ecosystem` | `dependency.ecosystem` only (copied, never inferred; 2a, 2b and 2f compare its canonical form, `ecosystem_key`, below) |
+| `dependency.ecosystem` | `dependency.ecosystem` only (copied, never inferred; 1c, 2a, 2b and 2f compare its canonical form, `ecosystem_key`, below) |
 | `distribution` (working state) | the namespace of `dependency.purl` (or a top-level `purl`), read as in input A/B/D above, only when the purl's type is `rpm`, `deb` or `apk` and names the record's module; never from an advisory id, the title or the description |
 | `dependency.gap` | `dependency.gap` only (copied, never inferred) |
 | `advisory_backed` | `advisory_backed` only (copied, never inferred) |
+| `dependency.fork` | `dependency.fork` only; copied, never inferred, absent is false. A report that predates the marker counts as a fork when its `source_findings` names the `fork-advisory-lag` artifact and its `dependency` carries no `classification`, `evidence_level`, `impact_artifact` or `gap`. Record the result as `fork` in working state here, in 1b (1c's fork check may clear it), so 2a, 2b and 2f all key on the same value |
+| `source_findings` | `source_findings` only (copied verbatim; 2f reads its `fork-advisory-lag` citation) |
 | `title`         | `name`, `summary`, `message`                             |
 | `description`   | `details`, `report`, `body`, `evidence`                  |
 | `exploit_scenario` | `attack_scenario`, `poc`, `reproduction`              |
@@ -561,17 +574,18 @@ the rationale that the record's bound rows were not read.
 
 **Canonical ecosystem (every input shape).** Every comparison of a
 finding's ecosystem uses its canonical form, kept in working state as
-`ecosystem_key`: the package-only and gap identities 2a and 2b merge on,
-and 2f's row binding. Working state keeps
+`ecosystem_key`: 1c's fork check, the package-only and gap identities 2a
+and 2b merge on, and 2f's row binding. Working state keeps
 `dependency.ecosystem` as supplied, for provenance. The canonical names are
 the contracts' (`enums/v1/ecosystem.json`: `go`, `npm`, `pypi`, `maven`,
 `cargo`, `ruby`, `nuget`, `actions`, `docker`, `helm`, `rpm`, `deb`,
-`apk`); impact rows already use them, and a generic report may not.
-Lower-case the value, and map the OSV spellings `crates.io` → `cargo`, `RubyGems` → `ruby` and `GitHub Actions` →
+`apk`); impact rows and the fork detector already use them, and a generic
+report may not. Lower-case the value, and map the OSV spellings
+`crates.io` → `cargo`, `RubyGems` → `ruby` and `GitHub Actions` →
 `actions` (so `Go` → `go`, `PyPI` → `pypi`). A value that is still not a
 canonical name is unrecognized: `ecosystem_key` stays unset, and the
-ecosystem counts as not established wherever an identity is compared (2a
-and 2b never merge on it, 2f binds no row to it),
+ecosystem counts as not established wherever an identity is compared (1c
+keeps the fork claim, 2a and 2b never merge on it, 2f binds no row to it),
 and the rationale names the value. A row's ecosystem is compared in the
 same form.
 
@@ -654,6 +668,39 @@ suffix you can see. When the batch has no file-bearing finding (every finding
 is package-only), there is nothing to resolve: record `"path_resolution":
 "none: package-only"` and continue. A genuinely empty admitted batch has no
 paths to locate; skip this check and follow the zero-finding contract in 1a.
+
+**Fork check (input C only).** A report's fork claim (its `dependency.fork`
+marker, or 1b's pre-marker citation shape) is the report's own statement,
+and it withholds every impact row (2f). When any input-C finding's
+working-state `fork` is true, check the claim against the analyzed checkout
+before Phase 2, reading the fork check's JSON from stdout:
+`traust adapters fork-check <repo>`.
+It is stage 1 of the fork detector only (local fork signals: no network,
+no advisory read). Where the runtime computes the answer before the session
+(a worker runs the detector on the fresh clone before the agent starts, and
+its door prints that staged result for the job's checkout), the output is
+the same document and describes the checkout as cloned; nothing done to the
+checkout since changes it. The door takes the checkout and nothing else and
+writes nothing (no output path, no store, no deployment config read), so no
+path in or near the checkout can redirect a write; never pass it another
+argument (it refuses one). Triage names `--repo` itself; never open a path
+the report names to establish a fork. The comparison needs the finding's
+`dependency.module` and its canonical ecosystem (1b's `ecosystem_key`, from
+the `dependency.ecosystem` 1b copies from the report's block, never
+inferred); when either is missing, the identity is incomplete and the claim
+stands (its rows stay annotations, and the rationale names the missing
+field). An unrecognized ecosystem (1b) is incomplete the same way, and the
+rationale names the value. A claim is corroborated when the output's
+`upstreams[]` holds an entry whose `package` equals that module and whose
+`ecosystem` equals that canonical ecosystem. Only a check that succeeded,
+on a complete identity, with no matching entry clears the claim: set
+working-state `fork: false` and `fork_uncorroborated: true`; the checkout
+shows no such fork, so 2a, 2b and 2f treat the finding as the imported
+package its block names, comparing its `ecosystem_key`, and its rationale
+says the fork claim wasn't corroborated. When the check fails, can't run or
+is refused, the claim stands (fail closed: its rows stay annotations) and
+the rationale says the fork wasn't checked. Prepared inputs (A/B/D) carry
+Core's recorded fork identity and skip this check.
 
 **Checkpoint:** Write tool → `./.triage-state/_chunk.tmp`:
 
@@ -812,8 +859,12 @@ its bound impact row are the evidence. Through every phase:
   `dependency.module` and `dependency.installed_version`, all four
   established and equal (the module in its stored spelling, 1b), and,
   for a distro package (1b), the same `distribution`, established on
-  both: two distributions' copies of one package never merge. File and
-  line are never compared. A `PyPI` report and a `pypi` one name the same
+  both: two distributions' copies of one package never merge. It also
+  needs the same working-state `fork` (1b, after 1c's fork check), never
+  the raw `dependency.fork` marker: a pre-marker fork report 1c
+  corroborated carries no marker but is a fork, and it never merges with
+  an imported copy of the same package. File and line are never
+  compared. A `PyPI` report and a `pypi` one name the same
   ecosystem; an unrecognized one is not established.
   Distinct packages, distributions or versions under one advisory keep
   separate verdicts.
@@ -861,14 +912,19 @@ Cluster findings where all of:
   distributions, are two findings, and an advisory-backed finding whose
   advisory or package can't be compared (an advisory-backed record that
   names neither a Core advisory record nor a published id, say) merges
-  with none.
+  with none, AND
+- the same `dependency.fork` (absent counts as false): a fork and an
+  imported copy of one package are two findings with different fixes
+  (traust-contracts#215), never duplicates. Compare the working-state
+  `fork` from 1b, so a pre-marker fork report counts as a fork here too.
 
 Package-only advisory findings cluster by their own rule instead
 ([Package-only advisory findings](#package-only-advisory-findings)): same
-advisory, ecosystem, module, installed version and (a distro package)
-distribution. Wherever this phase (2a and 2b) compares an ecosystem, it
-compares 1b's canonical `ecosystem_key`, never the supplied spelling, and
-a module or distribution by 1b's package identity.
+advisory, ecosystem, module, installed version, (a distro package)
+distribution and working-state fork. Wherever this phase (2a and 2b)
+compares an ecosystem, it compares 1b's canonical `ecosystem_key`, never
+the supplied spelling, and a module or distribution by 1b's package
+identity.
 
 Within each cluster, the canonical is the record with the fewest
 `missing_fields`; ties break to lowest `id`. Every other member gets
@@ -877,9 +933,10 @@ the working set. Record duplicate ids on the canonical as `absorbed: [...]`.
 
 **An undetermined gap survives a merge** (here and in 2b). A finding
 carrying `dependency.gap: undetermined` merges only with findings whose
-advisory, canonical ecosystem (`ecosystem_key`), `dependency.module` and
-`dependency.installed_version` are established and equal to its own, and,
-for a distro package, whose `distribution` is too; the
+advisory, canonical ecosystem (`ecosystem_key`), `dependency.module`,
+`dependency.installed_version` and working-state `fork` (1b, after 1c) are
+established and equal to its own, and, for a distro package, whose
+`distribution` is too; the
 canonical then carries that `gap`, whichever record it is, plus
 `gap_from: <member id>` in working state (never written to the artifact).
 Every later rationale for the canonical (Phase 3c's, the package-only
@@ -889,11 +946,11 @@ does, so a merge never narrows the identity an impact row is checked
 against. An advisory-backed finding whose gap is unknown (1b `gap_status:
 unknown`, or no `gap_status` on a prepared finding) follows the
 undetermined gap's identity rule: it merges only with findings whose
-advisory, ecosystem, module, installed version and (a distro package)
-distribution are established and equal to its own, and the canonical then
-carries `gap_status: unknown`. So the unknown gap never reaches a member
-of another package, distribution or version, and a merge never lets a row
-refute the member whose gap nobody established. (A finding that isn't advisory-backed binds no impact row,
+advisory, ecosystem, module, installed version, working-state fork and (a
+distro package) distribution are established and equal to its own, and
+the canonical then carries `gap_status: unknown`. So the unknown gap
+never reaches a member of another package, distribution or version, and a
+merge never lets a row refute the member whose gap nobody established. (A finding that isn't advisory-backed binds no impact row,
 so its gap status never limits its merges.) A finding whose identity
 can't be compared stays out of that cluster, so a merge never drops the
 gap that keeps Phase 3c from refuting the match.
@@ -935,9 +992,10 @@ One line per group that has duplicates. Omit singletons. Pick the most
 specific / best-described finding as canonical. No prose.
 
 CANDIDATES:
-{one line per surviving finding: "f003 | src/auth.py:112 | sql_injection | advisory: <id or none> | User lookup concatenates name into query"}
+{one line per surviving finding: "f003 | src/auth.py:112 | sql_injection | advisory: <id or none> | fork: <true|false> | User lookup concatenates name into query"}
 
-Never group two findings that name different advisories.
+Never group two findings that name different advisories, or a fork
+(fork: true) with an imported-package finding (fork: false).
 ```
 
 Parse `GROUP:` lines. For each, mark the listed dup ids with
@@ -945,8 +1003,10 @@ Parse `GROUP:` lines. For each, mark the listed dup ids with
 canonical's `absorbed`, and drop them from the working set. Apply 2a's
 gap rules first, for an undetermined gap and an advisory-backed unknown gap
 alike: split a member out of a group it can't join, and move a member's
-gap (or its `gap_status: unknown`) onto the canonical. Enforce 2a's
-advisory and package identity yourself, whatever the subagent returned:
+gap (or its `gap_status: unknown`) onto the canonical. Enforce the fork boundary
+yourself, whatever the subagent returned: a member whose working-state
+`fork` differs from the canonical's is split out of the group and stays a
+candidate. Enforce 2a's advisory and package identity yourself too:
 when the canonical or a member is advisory-backed, the member stays in
 the group only when its advisory (2a's rule), canonical ecosystem, module
 and installed version, and (a distro package) its distribution, are
@@ -1119,7 +1179,18 @@ If the artifact exists:
    `dependency.advisory` naming the export's advisory; the first holds even
    when `occurrence.rule` isn't an advisory id. When the analyzed SHA is unknown or
    any field is missing, or the finding carries `identity_conflict: true`
-   (1b), the row is an annotation only. So is a
+   (1b), the row is an annotation only. So is every row
+   for a fork: a finding whose working-state `fork` (1b, after 1c's fork check) is true
+   (traust-contracts#215's `dependency.fork`, set by secure-code-audit's
+   fork advisory-lag findings; for a report that predates the marker, one
+   whose `source_findings` names the `fork-advisory-lag` artifact and whose
+   `dependency` carries no `classification`, `evidence_level`,
+   `impact_artifact` or `gap`). A fork is never `not_imported`: the code is
+   in the repository whatever the dependency graph says. Its `dependency` names the
+   upstream the checkout forks or vendors, code this commit ships as its
+   own, never an imported package an impact row could clear. The guard
+   only ever withholds a refutation, so the cited votes or a person
+   decide; it never refutes, eliminates or lowers anything. So is a
    `version_not_in_range` or `not_imported` row for a finding whose
    `dependency.gap` is `undetermined`, or whose gap is unknown (1b: on
    inputs A/B/D anything but `gap_status: none`) ([Advisory-backed
@@ -2490,7 +2561,9 @@ unattributed run is a calibration gap.
 **Consumes:** `<repo>-security-audit.json` (or `*-vuln-findings.json` /
 generic scanner JSON) as the finding source; `<repo>-threat-model.md`
 for environment context; `*-impact-analysis.json` from
-`analysis-results/impact/` (Phase 2f); precedents from `traust triage prepare`
+`analysis-results/impact/` (Phase 2f); `traust adapters fork-check`
+(stage 1 of the fork detector, offline, run by triage itself on `--repo`) for 1c's fork check on a
+report's fork claim; precedents from `traust triage prepare`
 (Phase 2g), or the same native `TriageInput` staged read-only by a trusted
 caller with `--prepared-input` (input D; no in-process intake/prepare/record).
 Admission is kind-specific: successful canonical

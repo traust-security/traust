@@ -1021,7 +1021,23 @@ Contract — this pre-scan is deliberately NOT like the dependency ones:
    `dependency_audit` on manifest-only or reachability arguments. They
    are advisory-backed: severity is the advisory's selected authority
    band ([Severity authoring](../../../docs/report-structure.md#severity-authoring)),
-   and `/triage` treats them the same way.
+   and `/triage` treats them the same way. File each with
+   `advisory_backed: true` and, as its `dependency`, the inner
+   `dependency` object of the artifact's `dependencies[]` entry for that
+   upstream and advisory, verbatim (never the entry itself, whose
+   `upstream` key isn't part of the block): the pre-scan builds it with
+   traust-core (`advisory` = the advisory's
+   `identifier`, `module` = its upstream's `package`, `ecosystem` = the
+   upstream's `ecosystem`, `installed_version` = the upstream's
+   `tracked_version`, the advisory's own `vulnerable_range` and
+   `fixed_version` for that package, and `fork: true`), never typed.
+   `fork: true` (traust-contracts#215) marks forked or vendored code, so
+   Core keeps it a separate finding from an imported copy of the same
+   package (whose fix is a version bump, not a change to the copy), and
+   it is never eliminated as `not_imported`. No row stands behind it, so it
+   carries no `classification`, `evidence_level`, `impact_artifact` or
+   `gap`; cite the artifact in `source_findings` as
+   `fork-advisory-lag:/tmp/<repo>-fork-advisory-lag.json`.
 3. **Judge every candidate — the fork may have backported the fix.**
    Before filing, check the fork's history/tree for the specific patch
    (grep the fixing commit's function or CVE id, check the changed lines
