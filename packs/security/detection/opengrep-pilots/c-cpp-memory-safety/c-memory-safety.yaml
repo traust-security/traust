@@ -1,0 +1,128 @@
+rules:
+  - id: traust-c-memory-safety-unbounded-scanf-array
+    languages: [c]
+    severity: WARNING
+    message: >-
+      If this call resolves to the standard input function, the unbounded
+      conversion can write past the local character array. Verify the callee
+      and limit the field width to leave room for the terminator.
+    metadata:
+      cwe: ["CWE-120"]
+      category: memory-safety
+      confidence: MEDIUM
+      cert: [STR31-C]
+    patterns:
+      # Suppress only the direct return of a callback call in the function
+      # body, not every same-named call nested within a callback's scope.
+      - pattern-either:
+          - patterns:
+              - pattern: scanf($FORMAT, $DEST)
+              - pattern-not:
+                  patterns:
+                    - pattern: |
+                        $RET $FUNC(..., $TYPE (*scanf)(...), ...) {
+                          char $DEST[$CAPACITY];
+                          return $CALL;
+                        }
+                    - focus-metavariable: $CALL
+          - patterns:
+              - pattern: fscanf($INPUT, $FORMAT, $DEST)
+              - pattern-not:
+                  patterns:
+                    - pattern: |
+                        $RET $FUNC(..., $TYPE (*fscanf)(...), ...) {
+                          char $DEST[$CAPACITY];
+                          return $CALL;
+                        }
+                    - focus-metavariable: $CALL
+          - patterns:
+              - pattern: sscanf($INPUT, $FORMAT, $DEST)
+              - pattern-not:
+                  patterns:
+                    - pattern: |
+                        $RET $FUNC(..., $TYPE (*sscanf)(...), ...) {
+                          char $DEST[$CAPACITY];
+                          return $CALL;
+                        }
+                    - focus-metavariable: $CALL
+      - pattern-inside: |
+          char $DEST[$CAPACITY];
+          ...
+      # Allow simple C escapes, but not numeric escapes that could encode
+      # percent or NUL. Outside a scanset only %% is a literal percent.
+      - metavariable-regex:
+          metavariable: $FORMAT
+          regex: >-
+            (?x)^"(?:[^%"\\]|%%|\\[abfnrtv?'"\\])*
+            (?:%s|%\[\^?+(?:\]|[^\]"\\]|\\[abfnrtv?'"\\])
+                         (?:[^\]"\\]|\\[abfnrtv?'"\\])*\])
+            (?:[^%"\\]|%%|\\[abfnrtv?'"\\])*"$
+
+  - id: traust-c-memory-safety-adjacent-deref-after-free
+    languages: [c]
+    severity: WARNING
+    options:
+      go_deeper_stmt: false
+      constant_propagation: false
+    message: >-
+      The same pointer is dereferenced immediately after this call. If it
+      resolves to standard free, the storage has already been released.
+      Verify the callee and use the value before releasing its storage.
+    metadata:
+      cwe: ["CWE-416"]
+      category: memory-safety
+      confidence: MEDIUM
+      cert: [MEM30-C]
+    patterns:
+      - pattern: free($PTR)
+      - pattern-either:
+          - pattern-inside: |
+              free($PTR);
+              return *$PTR;
+          - pattern-inside: |
+              free($PTR);
+              *$PTR = $VALUE;
+      # Exclude the exact call when it directly uses a callback parameter
+      # or an immediately preceding pointer to a known local no-op.
+      - pattern-not:
+          patterns:
+            - pattern-either:
+                - patterns:
+                    - pattern: |
+                        $RET $FUNC(..., $TYPE (*free)(...), ...) {
+                          $CALL;
+                          ...
+                        }
+                    - focus-metavariable: $CALL
+                - patterns:
+                    - patterns:
+                        - pattern: |
+                            static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                            ...
+                            $RET $FUNC(...) {
+                              ...
+                              $TYPE (*free)(...) = $CALLBACK;
+                              $CALL;
+                              ...
+                            }
+                        - focus-metavariable: $CALL
+                    # The callback name must not occur in the parameters or
+                    # preceding statements of this simple function body.
+                    - pattern-inside:
+                        patterns:
+                          - pattern-regex: >-
+                              (?mx)
+                              ^[ \t]* [A-Za-z_]\w* [\w \t:*]*? \b (?P<CALLER>[A-Za-z_]\w*) \s*
+                              (?P<PREFIX> \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*? )
+                              \b void \s* \( \s* \* \s* free \s* \)
+                              \s* \( [^;{}#\\'"]*? \) \s* = \s* (?P<BIND>[A-Za-z_]\w*) \s* ;
+                              [^;{}#]* ;
+                          - metavariable-comparison:
+                              metavariable: $BIND
+                              comparison: str($BIND) not in str($PREFIX) and "*/" not in str($PREFIX)
+                    - metavariable-comparison:
+                        metavariable: $CALLBACK
+                        comparison: str($CALLBACK) == str($BIND) and str($FUNC) == str($CALLER)
+      - metavariable-regex:
+          metavariable: $PTR
+          regex: '^[A-Za-z_][A-Za-z0-9_]*$'

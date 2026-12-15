@@ -99,8 +99,10 @@ root filesystems and source trees.
   is tracked, not just documented.
 - **No in-repo C/C++ fuzz lane.** `make fuzz-<id>` covers Go, Java, Python,
   JavaScript/TypeScript, and Rust. C targets need an external fuzzing pipeline.
-- **No Rust or C/C++ opengrep tranche.** Agentic review and, for C, the SEI
-  CERT lens via `/secure-rpm-audit` carry the load.
+- **No default C/C++ or Rust OpenGrep ruleset.** Agentic review and, for C,
+  the SEI CERT lens via `/secure-rpm-audit` carry the default coverage.
+  A [C/C++ memory-safety pilot](custom-opengrep-rules.md#optional-cc-memory-safety-pilot)
+  can be enabled explicitly without changing the default pack.
 - **Taint-flow enumeration is not wired into any skill.** The source-to-sink
   enumerator (`traust.ops.enumerate_taint_flows`, Java servlet and
   C read/recv/getenv families) exists as an opt-in tool pending calibration

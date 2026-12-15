@@ -1,0 +1,17 @@
+rules:
+  - id: traust-cpp-memory-safety-view-from-temporary-string
+    languages: [cpp]
+    severity: WARNING
+    message: >-
+      This stored string view refers to a temporary std::string that is
+      destroyed at the end of the declaration. Keep an owning string alive
+      for at least as long as the view.
+    metadata:
+      cwe: ["CWE-416"]
+      category: memory-safety
+      confidence: HIGH
+    pattern-either:
+      - pattern: std::string_view $VIEW = std::string(...);
+      - pattern: std::string_view $VIEW{std::string(...)};
+      - pattern: std::string_view $VIEW = std::string{...};
+      - pattern: std::string_view $VIEW{std::string{...}};
