@@ -289,6 +289,8 @@ bool return_wrapped_bounded_copy(const char (&source)[12]) {
 bool return_wrapped_noop(const char (&source)[12]) {
     char destination[8];
     auto copy = &std::memcpy;
+    int copycat = 0;
+    // This is documentation about copy, not a use.
     copy = skip_copy;
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     return copied(copy(destination, source, 12));
@@ -308,6 +310,8 @@ bool return_nested_copy(const char (&source)[12]) {
 bool return_nested_noop(const char (&source)[12]) {
     char destination[8];
     auto copy = &std::memcpy;
+    int copy_count = 0;
+    /* The copy alias is local. */
     copy = skip_copy;
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     return accepted(copied(copy(destination, source, 12)));
@@ -321,6 +325,16 @@ bool return_copy_with_escaped_alias(const char (&source)[12]) {
     char destination[8];
     auto copy = &std::memcpy;
     remember_copy_alias(&copy);
+    copy = skip_copy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return copied_with_default(copy(destination, source, 12));
+}
+
+bool return_copy_after_escape_and_restore(const char (&source)[12]) {
+    char destination[8];
+    auto copy /* comment in declaration */ = &std::memcpy;
+    remember_copy_alias(&copy);
+    copy = std::memcpy;
     copy = skip_copy;
     // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
     return copied_with_default(copy(destination, source, 12));

@@ -148,20 +148,20 @@ rules:
                           ...
                         }
                 - focus-metavariable: $DEST
-            # Anchor the flat caller prefix to initialization of the same
-            # copy alias, then require that alias on both the rebind and use.
-            # Avoid borrowing an unrelated initializer or a shadowed wrapper.
-            # A wrapped return may evaluate default arguments first. Only
-            # suppress a chain of sole-argument calls when the local pointer
-            # had no use after initialization and could not have escaped.
+            # Start history at a declaration, never an assignment to an
+            # existing pointer. A wrapped return may evaluate default
+            # arguments first, so retain it if the pointer appeared in
+            # prior code. The predicate compares whole identifiers, skipping
+            # complete comments, within this flat caller prefix.
             - pattern-inside:
                 patterns:
                   - pattern-regex: >-
                       (?mx)
                       ^[ \t]* [A-Za-z_]\w* [\w \t:*&<>]*? \b (?P<CALLER>[A-Za-z_]\w*) \s*
                       (?P<PREFIX>
-                        \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*?
-                        \b (?P<TARGET>[A-Za-z_]\w*)
+                        (?P<LEAD> \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*? )
+                        ^[ \t]* (?: auto[ \t]+ | void[ \t]*\*[ \t]*\([ \t]*\*[ \t]* )
+                        (?P<TARGET>[A-Za-z_]\w*)
                         (?:\s*\)\s*\([^;{}#\\'"]*\))? \s* = \s* &? \s*
                         std \s* :: \s* (?:memcpy|memmove) \s*
                         (?P<HISTORY> ; [^{}#\\'"]*? )
@@ -175,7 +175,7 @@ rules:
                   - metavariable-comparison:
                       metavariable: $BIND
                       comparison: >-
-                        str($BIND) not in str($PREFIX) and "*/" not in str($PREFIX)
+                        str($BIND) not in str($PREFIX) and "/*" not in str($LEAD)
                         and not re.match("(?s).*\\busing\\b", str($PREFIX))
             - metavariable-comparison:
                 metavariable: $WRAPPER
@@ -184,7 +184,8 @@ rules:
                   and str($ALIAS) == str($REBOUND) and str($ALIAS) == str($CALLEE)
                   and str($FUNC) == str($CALLER)
                   and (not re.match("(?s).*\\(.*\\(", str($OPEN))
-                  or str($ALIAS) not in str($HISTORY))
+                  or re.match("(?x)\\A([A-Za-z_]\\w*):(?:(?!\\b\\1\\b)(?://[^\\n]*+|/\\*(?:[^*]|\\*(?!/))*+\\*/|\\w++|/(?![/*])|[^\\w/]++))*+\\z",
+                  f"{str($TARGET)}:{str($HISTORY)}"))
             - metavariable-regex:
                 metavariable: $SOURCE
                 regex: '^[A-Za-z_][A-Za-z0-9_]*$'
