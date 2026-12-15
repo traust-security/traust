@@ -285,3 +285,11 @@ bool return_wrapped_bounded_copy(const char (&source)[12]) {
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     return copied(copy(destination, source, 8));
 }
+
+bool return_wrapped_noop(const char (&source)[12]) {
+    char destination[8];
+    auto copy = &std::memcpy;
+    copy = skip_copy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return copied(copy(destination, source, 12));
+}

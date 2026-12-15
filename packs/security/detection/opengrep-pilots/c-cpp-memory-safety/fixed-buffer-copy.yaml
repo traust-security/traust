@@ -147,6 +147,15 @@ rules:
                           return $ALIAS($DEST, $SOURCE, $COUNT);
                           ...
                         }
+                    - pattern: |
+                        static void *$WRAPPER(void *$ARG, const void *, std::size_t) { return $ARG; }
+                        ...
+                        $RET $FUNC(...) {
+                          ...
+                          $ALIAS = $WRAPPER;
+                          return $OUTER($ALIAS($DEST, $SOURCE, $COUNT));
+                          ...
+                        }
                 - focus-metavariable: $DEST
             # Anchor the flat caller prefix to initialization of the same
             # copy alias, then require that alias on both the rebind and use.
@@ -164,7 +173,8 @@ rules:
                         [^{}#\\'"]*?
                       )
                       ^[ \t]* (?P<REBOUND>[A-Za-z_]\w*) \s* = \s* (?P<BIND>[A-Za-z_]\w*) \s* ;
-                      [^;{}#]*? \b (?P<CALLEE>[A-Za-z_]\w*) \s* \( [^;{}#]* ;
+                      [^;{}#]*? \b (?:[A-Za-z_]\w* \s* \( \s*)?
+                      (?P<CALLEE>[A-Za-z_]\w*) \s* \( [^;{}#]* ;
                   - metavariable-comparison:
                       metavariable: $BIND
                       comparison: >-
