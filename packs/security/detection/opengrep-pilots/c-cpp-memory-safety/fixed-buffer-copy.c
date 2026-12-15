@@ -24,3 +24,11 @@ void copy_wider_elements(const int source[12]) {
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     memcpy(destination, source, sizeof destination);
 }
+
+typedef void (*copy_callback)(char *, const char *, size_t);
+
+void call_copy_callback(const char source[12], copy_callback memcpy) {
+    char destination[8];
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    memcpy(destination, source, 12);
+}

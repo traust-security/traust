@@ -19,3 +19,12 @@ void move_to_other_array(const unsigned char (&source)[12]) {
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     std::memmove(destination, source, 12);
 }
+
+void move_with_shadowing_callback(const unsigned char (&source)[12],
+                                  void (*memmove)(void *, const void *, std::size_t)) {
+    unsigned char destination[8];
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    memmove(destination, source, 12);
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    std :: memmove(destination, source, 12);
+}

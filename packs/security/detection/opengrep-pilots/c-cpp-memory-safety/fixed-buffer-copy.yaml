@@ -3,19 +3,42 @@ rules:
     languages: [c, cpp]
     severity: WARNING
     message: >-
-      This copy's literal byte count exceeds the declared capacity of the
-      destination character array. Bound the copy by the destination size.
+      This literal byte count exceeds the declared destination capacity.
+      Verify that the callee copies that many bytes, and bound the copy by
+      the destination size.
     metadata:
       cwe: ["CWE-787"]
       category: memory-safety
-      confidence: HIGH
+      confidence: MEDIUM
       cert: [ARR38-C]
     patterns:
       - pattern-either:
-          - pattern: memcpy($DEST, $SOURCE, $COUNT)
           - pattern: std::memcpy($DEST, $SOURCE, $COUNT)
-          - pattern: memmove($DEST, $SOURCE, $COUNT)
           - pattern: std::memmove($DEST, $SOURCE, $COUNT)
+          - patterns:
+              - pattern: memcpy($DEST, $SOURCE, $COUNT)
+              - pattern-not-inside: |
+                  $RET $FUNC(..., $TYPE (*memcpy)(...), ...) { ... }
+              - pattern-not-inside: |
+                  $RET $FUNC(..., $TYPE memcpy, ...) { ... }
+              - pattern-not-inside: |
+                  $TYPE (*memcpy)(...) = $INIT;
+                  ...
+              - pattern-not-inside: |
+                  $TYPE memcpy = $INIT;
+                  ...
+          - patterns:
+              - pattern: memmove($DEST, $SOURCE, $COUNT)
+              - pattern-not-inside: |
+                  $RET $FUNC(..., $TYPE (*memmove)(...), ...) { ... }
+              - pattern-not-inside: |
+                  $RET $FUNC(..., $TYPE memmove, ...) { ... }
+              - pattern-not-inside: |
+                  $TYPE (*memmove)(...) = $INIT;
+                  ...
+              - pattern-not-inside: |
+                  $TYPE memmove = $INIT;
+                  ...
       - pattern-either:
           - pattern-inside: |
               char $DEST[$CAPACITY];

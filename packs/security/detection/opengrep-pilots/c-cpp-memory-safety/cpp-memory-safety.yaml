@@ -13,3 +13,5 @@ rules:
     pattern-either:
       - pattern: std::string_view $VIEW = std::string(...);
       - pattern: std::string_view $VIEW{std::string(...)};
+      - pattern: std::string_view $VIEW = std::string{...};
+      - pattern: std::string_view $VIEW{std::string{...}};

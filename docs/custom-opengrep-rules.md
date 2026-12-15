@@ -150,9 +150,10 @@ python3 -m traust.cli sweep intake-rules \
   --into ./accepted-c-cpp-memory-safety-v1
 ```
 
-The rules cover one unbounded literal string conversion into a local C array,
-literal byte counts larger than fixed C/C++ character arrays, immediate
-same-pointer dereferences after `free` in C, and C++ string views stored from
-explicit temporary strings. They do not infer general buffer bounds, ownership,
-aliasing, or lifetimes. Review candidate matches on held-out C and C++ scans
-before considering any rule for the default pack.
+The rules flag candidate matches for one unbounded literal string conversion
+into a local C array, oversized literal copies into fixed C/C++ character
+arrays, adjacent dereferences after an apparent C `free`, and C++ string views
+stored from explicit temporary strings. The call-based rules exclude matched
+local callbacks but do not resolve callee identity in general. The pilot does
+not infer general buffer bounds, ownership, aliasing, or lifetimes. Review
+candidate matches on held-out C and C++ scans before any default promotion.
