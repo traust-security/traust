@@ -365,14 +365,17 @@ def _allowlist(path: Path | None) -> Allowlist | None:
     return Allowlist(rules=allow.rules if allow else frozenset())
 
 
-def _answer_lane(lane_failed: bool) -> None:
+def _answer_lane(lane_failed: bool, reason: OrderReason = OrderReason.RUNNER_CRASHED) -> None:
     """The runner records a claimed command's outcome from its last stdout line when that line
     parses as a JobResult; anything else is recorded ``runner-crashed`` no matter the exit
     code. Every materializer door answers with one — this lane did not, so a week it needed
     attention (exit 1) was recorded as a crash. A completed lane answers succeeded — the
     attention signal lives in lane-delta.json and the summary line — and a stage that failed
-    answers failed. The CLI's exit codes are unchanged for cron callers."""
-    result = JobResult.failed(OrderReason.RUNNER_CRASHED) if lane_failed else JobResult.succeeded()
+    answers failed. An invalid required configuration (missing/unreadable config or the
+    default output location) answers ``bad_request`` — a refusal, distinguishable from a
+    runner failure; every other failure answers ``runner-crashed``. The CLI's exit codes are
+    unchanged for cron callers."""
+    result = JobResult.failed(reason) if lane_failed else JobResult.succeeded()
     print(result.model_dump_json())
 
 
@@ -385,11 +388,11 @@ def call_rule_lane(args) -> int:
         # answer with a failed JobResult, keep letting every other exit propagate
         if e.code != 2:
             raise
-        _answer_lane(True)
+        _answer_lane(True, OrderReason.BAD_REQUEST)
         return 2
     except Exception as e:  # a config/startup failure answers with a JobResult, not a traceback
         print(f"ERROR: {e}", file=sys.stderr)
-        _answer_lane(True)
+        _answer_lane(True, OrderReason.BAD_REQUEST)
         return 2
     try:
         lane = core.services().detection_quality.rule_lane(
@@ -401,7 +404,11 @@ def call_rule_lane(args) -> int:
         )
     except TraustError as e:
         print(f"ERROR: {e}", file=sys.stderr)
-        _answer_lane(True)
+        # an invalid required configuration is a refusal, never a runner failure
+        reason = (
+            OrderReason.BAD_REQUEST if isinstance(e, ConfigError) else OrderReason.RUNNER_CRASHED
+        )
+        _answer_lane(True, reason)
         return 2
     try:
         out = out.resolve()

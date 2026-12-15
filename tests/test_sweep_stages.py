@@ -295,6 +295,10 @@ def test_the_lane_writes_its_reports_and_keeps_its_exit_codes(
     # parse as a JobResult — anything else is recorded runner-crashed whatever the exit code.
     job = json.loads(out.strip().splitlines()[-1])
     assert job["outcome"] == ("failed" if (result.failed or result.delta is None) else "succeeded")
+    # a stage that failed answers runner-crashed; a completed lane answers succeeded
+    assert job.get("reason") == (
+        "runner-crashed" if (result.failed or result.delta is None) else None
+    )
     metrics = tmp_path / "pt" / "metrics" / "rule-mining"
     assert "[mine] mined" in out
     if result.delta is None:
@@ -342,7 +346,10 @@ def test_a_lane_core_refuses_is_exit_2(quality: SimpleNamespace, tmp_path: Path)
     quality.rule_lane = Door(ConfigError("no object store configured"))
     rc, out, err = call(sweep.call_rule_lane, out=tmp_path, draft_limit=6, skip_sweep=False)
     assert rc == 2 and "object store" in err
-    assert JobResult.model_validate_json(out.strip().splitlines()[-1]).outcome.value == "failed"
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "bad_request")
 
 
 def test_a_startup_refusal_still_answers_with_a_failed_job_result(
@@ -357,7 +364,10 @@ def test_a_startup_refusal_still_answers_with_a_failed_job_result(
     monkeypatch.setattr(sweep, "load", refusing_load)
     rc, out, err = call(sweep.call_rule_lane, out=None, draft_limit=6, skip_sweep=False)
     assert rc == 2 and "bad config" in err
-    assert JobResult.model_validate_json(out.strip().splitlines()[-1]).outcome.value == "failed"
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "bad_request")
 
 
 def test_an_unresolvable_default_location_answers_with_a_failed_job_result(
@@ -373,7 +383,10 @@ def test_an_unresolvable_default_location_answers_with_a_failed_job_result(
     quality.rule_lane = Door(lane())
     rc, out, err = call(sweep.call_rule_lane, out=None, draft_limit=6, skip_sweep=False)
     assert rc == 2 and "progress_tracker" in err
-    assert JobResult.model_validate_json(out.strip().splitlines()[-1]).outcome.value == "failed"
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "bad_request")
 
 
 def test_an_unwritable_output_path_answers_with_a_failed_job_result(
@@ -386,7 +399,10 @@ def test_an_unwritable_output_path_answers_with_a_failed_job_result(
     quality.rule_lane = Door(lane())
     rc, out, err = call(sweep.call_rule_lane, out=blocker, draft_limit=6, skip_sweep=False)
     assert rc == 2 and "could not be written" in err
-    assert JobResult.model_validate_json(out.strip().splitlines()[-1]).outcome.value == "failed"
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "runner-crashed")
 
 
 def test_an_interrupted_corpus_write_keeps_the_published_file(
@@ -420,7 +436,10 @@ def test_an_interrupted_corpus_write_keeps_the_published_file(
     assert rc == 2 and "could not be written" in err
     assert published.read_text() == '{"sentinel": "complete"}\n'
     assert not list(out_dir.glob(".tp-corpus.jsonl.tmp.*"))
-    assert JobResult.model_validate_json(out.strip().splitlines()[-1]).outcome.value == "failed"
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "runner-crashed")
 
 
 EXPECTED = {
