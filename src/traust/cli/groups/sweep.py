@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +21,7 @@ from traust_core.v1.errors import (
 )
 from traust_core.v1.models.common import ToolRequest
 from traust_core.v1.models.detection_quality import RegressionPairFilter
+from traust_core.v1.models.operations import JobResult, OrderReason
 from traust_core.v1.models.rule_mining import (
     DEFAULT_DRAFT_LIMIT,
     DEFAULT_SWEEP_LIMIT,
@@ -363,9 +365,35 @@ def _allowlist(path: Path | None) -> Allowlist | None:
     return Allowlist(rules=allow.rules if allow else frozenset())
 
 
+def _answer_lane(lane_failed: bool, reason: OrderReason = OrderReason.RUNNER_CRASHED) -> None:
+    """The runner records a claimed command's outcome from its last stdout line when that line
+    parses as a JobResult; anything else is recorded ``runner-crashed`` no matter the exit
+    code. Every materializer door answers with one — this lane did not, so a week it needed
+    attention (exit 1) was recorded as a crash. A completed lane answers succeeded — the
+    attention signal lives in lane-delta.json and the summary line — and a stage that failed
+    answers failed. An invalid required configuration (missing/unreadable config or the
+    default output location) answers ``bad_request`` — a refusal, distinguishable from a
+    runner failure; every other failure answers ``runner-crashed``. The CLI's exit codes are
+    unchanged for cron callers."""
+    result = JobResult.failed(reason) if lane_failed else JobResult.succeeded()
+    print(result.model_dump_json())
+
+
 def call_rule_lane(args) -> int:
-    core = load(args.config_home)
-    out = args.out or _required(lambda: progress_tracker_dir(core)) / "metrics" / "rule-mining"
+    try:
+        core = load(args.config_home)
+        out = args.out or _required(lambda: progress_tracker_dir(core)) / "metrics" / "rule-mining"
+    except SystemExit as e:
+        # the startup doors refuse with SystemExit(2) after printing their diagnostic —
+        # answer with a failed JobResult, keep letting every other exit propagate
+        if e.code != 2:
+            raise
+        _answer_lane(True, OrderReason.BAD_REQUEST)
+        return 2
+    except Exception as e:  # a config/startup failure answers with a JobResult, not a traceback
+        print(f"ERROR: {e}", file=sys.stderr)
+        _answer_lane(True, OrderReason.BAD_REQUEST)
+        return 2
     try:
         lane = core.services().detection_quality.rule_lane(
             RuleLaneRequest(
@@ -376,24 +404,35 @@ def call_rule_lane(args) -> int:
         )
     except TraustError as e:
         print(f"ERROR: {e}", file=sys.stderr)
+        # an invalid required configuration is a refusal, never a runner failure
+        reason = (
+            OrderReason.BAD_REQUEST if isinstance(e, ConfigError) else OrderReason.RUNNER_CRASHED
+        )
+        _answer_lane(True, reason)
         return 2
-    out = out.resolve()
-    for stage in lane.stages:
-        if stage.status == StageStatus.FAILED:
-            print(
-                f"[{stage.stage}] FAILED (rc {stage.returncode}): {stage.summary[:400]}",
-                file=sys.stderr,
-            )
-        else:
-            print(f"[{stage.stage}] {stage.summary}")
-    if lane.mining is not None:
-        _write_mining(out, lane)
-    if lane.delta is None or lane.delta_report is None:
-        return lane.exit_code
-    (out / "lane-delta.json").write_text(
-        lane.delta.model_dump_json(indent=2) + "\n", encoding="utf-8"
-    )
-    (out / "lane-delta.md").write_text(lane.delta_report, encoding="utf-8")
+    try:
+        out = out.resolve()
+        for stage in lane.stages:
+            if stage.status == StageStatus.FAILED:
+                print(
+                    f"[{stage.stage}] FAILED (rc {stage.returncode}): {stage.summary[:400]}",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"[{stage.stage}] {stage.summary}")
+        if lane.mining is not None:
+            _write_mining(out, lane)
+        if lane.delta is None or lane.delta_report is None:
+            _answer_lane(True)
+            return lane.exit_code
+        (out / "lane-delta.json").write_text(
+            lane.delta.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        (out / "lane-delta.md").write_text(lane.delta_report, encoding="utf-8")
+    except OSError as e:
+        print(f"ERROR: the lane's artifacts could not be written to {out}: {e}", file=sys.stderr)
+        _answer_lane(True)
+        return 2
     d = lane.delta
     growth = f" ({d.tp_corpus.growth:+d})" if d.tp_corpus.growth is not None else ""
     attention = "; ".join(d.attention.reasons) if d.attention.needed else "none"
@@ -403,14 +442,27 @@ def call_rule_lane(args) -> int:
         f" / {len(d.changed_uncovered_clusters)} changed; gate crossings "
         f"{len(d.precision_gate_crossings)}; attention: {attention} -> {out}/lane-delta.{{json,md}}"
     )
+    _answer_lane(lane.failed)
     return lane.exit_code
 
 
 def _write_mining(out: Path, lane: RuleLane) -> None:
     assert lane.mining is not None and lane.mining_report is not None
     out.mkdir(parents=True, exist_ok=True)
-    corpus = [tp.model_dump_json() for tp in lane.mining.corpus]
-    (out / "tp-corpus.jsonl").write_text("".join(f"{line}\n" for line in corpus), encoding="utf-8")
+    # Stream the corpus write: 32k+ confirmed TPs materialized at once measurably grew the
+    # lane's peak memory (the claim pods OOM-kill at 3Gi) — one line at a time keeps it bounded.
+    # The published file is replaced atomically only after the temp file is complete, so an
+    # interrupted run never leaves an empty or partial corpus for the calibration consumer.
+    corpus = out / "tp-corpus.jsonl"
+    tmp = out / f".tp-corpus.jsonl.tmp.{os.getpid()}"
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            for tp in lane.mining.corpus:
+                handle.write(tp.model_dump_json() + "\n")
+        tmp.replace(corpus)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     (out / "rule-mining.json").write_text(lane.mining.model_dump_json(indent=2), encoding="utf-8")
     (out / "rule-mining.md").write_text(lane.mining_report, encoding="utf-8")
 
