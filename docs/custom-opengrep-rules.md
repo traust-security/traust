@@ -153,7 +153,8 @@ python3 -m traust.cli sweep intake-rules \
 The rules flag candidate matches for one unbounded literal string conversion
 into a local C array, oversized literal copies into fixed C/C++ character
 arrays, adjacent dereferences after an apparent C `free`, and C++ string views
-stored from explicit temporary strings. The call-based rules exclude matched
-local callbacks but do not resolve callee identity in general. The pilot does
-not infer general buffer bounds, ownership, aliasing, or lifetimes. Review
-candidate matches on held-out C and C++ scans before any default promotion.
+stored from explicit temporary strings. The call-based rules exclude only
+specific local callback forms and report uncertain callees as candidates.
+The pilot does not infer general buffer bounds, ownership, aliasing, or
+lifetimes. Review candidate matches on held-out C and C++ scans before any
+default promotion.

@@ -32,3 +32,12 @@ void call_copy_callback(const char source[12], copy_callback memcpy) {
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     memcpy(destination, source, 12);
 }
+
+void copy_after_inner_declaration(const char source[12], copy_callback memcpy) {
+    char destination[8];
+    {
+        extern void *memcpy(void *, const void *, size_t);
+        // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+        memcpy(destination, source, 12);
+    }
+}

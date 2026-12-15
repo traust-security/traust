@@ -38,6 +38,42 @@ int read_without_percent(const char *line) {
     return sscanf(line, "%[^%]", word);
 }
 
+int read_with_escaped_text(const char *line) {
+    char word[8];
+    // ruleid: traust-c-memory-safety-unbounded-scanf-array
+    return sscanf(line, "\t\"%s\"\\\n", word);
+}
+
+int read_to_newline(const char *line) {
+    char word[8];
+    // ruleid: traust-c-memory-safety-unbounded-scanf-array
+    return sscanf(line, "%[^\n]", word);
+}
+
+int read_quotes_or_backslash(const char *line) {
+    char word[8];
+    // ruleid: traust-c-memory-safety-unbounded-scanf-array
+    return sscanf(line, "%[\"\\]", word);
+}
+
+int read_numeric_escape(const char *line) {
+    char word[8];
+    // ok: traust-c-memory-safety-unbounded-scanf-array
+    return sscanf(line, "\045*d%s", word);
+}
+
+int read_after_escaped_nul(const char *line) {
+    char word[8];
+    // ok: traust-c-memory-safety-unbounded-scanf-array
+    return sscanf(line, "\x00%s", word);
+}
+
+int read_numeric_scanset(const char *line) {
+    char word[8];
+    // ok: traust-c-memory-safety-unbounded-scanf-array
+    return sscanf(line, "%[^\x0a]", word);
+}
+
 int read_bounded_without_percent(const char *line) {
     char word[8];
     // ok: traust-c-memory-safety-unbounded-scanf-array
@@ -60,6 +96,15 @@ int call_input_callback(const char *line, int (*sscanf)(const char *, const char
     char word[8];
     // ok: traust-c-memory-safety-unbounded-scanf-array
     return sscanf(line, "%s", word);
+}
+
+int read_after_input_declaration(const char *line, int (*sscanf)(const char *, const char *, char *)) {
+    char word[8];
+    {
+        extern int sscanf(const char *, const char *, ...);
+        // ruleid: traust-c-memory-safety-unbounded-scanf-array
+        return sscanf(line, "%s", word);
+    }
 }
 
 int read_stream_word(FILE *stream) {
@@ -128,4 +173,28 @@ int read_after_local_callback(int *value) {
     // ok: traust-c-memory-safety-adjacent-deref-after-free
     free(value);
     return *value;
+}
+
+int read_after_free_alias(int *value) {
+    void (*release)(void *) = free;
+    void (*free)(void *) = release;
+    // ruleid: traust-c-memory-safety-adjacent-deref-after-free
+    free(value);
+    return *value;
+}
+
+int read_after_unknown_callback(int *value, void (*release)(void *)) {
+    void (*free)(void *) = release;
+    // ruleid: traust-c-memory-safety-adjacent-deref-after-free
+    free(value);
+    return *value;
+}
+
+int read_after_inner_declaration(int *value, void (*free)(void *)) {
+    {
+        extern void free(void *);
+        // ruleid: traust-c-memory-safety-adjacent-deref-after-free
+        free(value);
+        return *value;
+    }
 }

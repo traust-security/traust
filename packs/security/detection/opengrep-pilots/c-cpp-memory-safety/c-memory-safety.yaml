@@ -12,51 +12,51 @@ rules:
       confidence: MEDIUM
       cert: [STR31-C]
     patterns:
+      # Suppress only the direct return of a callback call in the function
+      # body, not every same-named call nested within a callback's scope.
       - pattern-either:
           - patterns:
               - pattern: scanf($FORMAT, $DEST)
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE (*scanf)(...), ...) { ... }
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE scanf, ...) { ... }
-              - pattern-not-inside: |
-                  $TYPE (*scanf)(...) = $INIT;
-                  ...
-              - pattern-not-inside: |
-                  $TYPE scanf = $INIT;
-                  ...
+              - pattern-not:
+                  patterns:
+                    - pattern: |
+                        $RET $FUNC(..., $TYPE (*scanf)(...), ...) {
+                          char $DEST[$CAPACITY];
+                          return $CALL;
+                        }
+                    - focus-metavariable: $CALL
           - patterns:
               - pattern: fscanf($INPUT, $FORMAT, $DEST)
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE (*fscanf)(...), ...) { ... }
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE fscanf, ...) { ... }
-              - pattern-not-inside: |
-                  $TYPE (*fscanf)(...) = $INIT;
-                  ...
-              - pattern-not-inside: |
-                  $TYPE fscanf = $INIT;
-                  ...
+              - pattern-not:
+                  patterns:
+                    - pattern: |
+                        $RET $FUNC(..., $TYPE (*fscanf)(...), ...) {
+                          char $DEST[$CAPACITY];
+                          return $CALL;
+                        }
+                    - focus-metavariable: $CALL
           - patterns:
               - pattern: sscanf($INPUT, $FORMAT, $DEST)
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE (*sscanf)(...), ...) { ... }
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE sscanf, ...) { ... }
-              - pattern-not-inside: |
-                  $TYPE (*sscanf)(...) = $INIT;
-                  ...
-              - pattern-not-inside: |
-                  $TYPE sscanf = $INIT;
-                  ...
+              - pattern-not:
+                  patterns:
+                    - pattern: |
+                        $RET $FUNC(..., $TYPE (*sscanf)(...), ...) {
+                          char $DEST[$CAPACITY];
+                          return $CALL;
+                        }
+                    - focus-metavariable: $CALL
       - pattern-inside: |
           char $DEST[$CAPACITY];
           ...
-      # Exactly one unbounded conversion. Literal text and %% outside it do
-      # not consume arguments; percent inside a scanset is ordinary data.
+      # Allow simple C escapes, but not numeric escapes that could encode
+      # percent or NUL. Outside a scanset only %% is a literal percent.
       - metavariable-regex:
           metavariable: $FORMAT
-          regex: '^"(?:[^%"\\]|%%)*(?:%s|%\[\^?+(?:\][^\]"\\]*|[^\]"\\]+)\])(?:[^%"\\]|%%)*"$'
+          regex: >-
+            (?x)^"(?:[^%"\\]|%%|\\[abfnrtv?'"\\])*
+            (?:%s|%\[\^?+(?:\]|[^\]"\\]|\\[abfnrtv?'"\\])
+                         (?:[^\]"\\]|\\[abfnrtv?'"\\])*\])
+            (?:[^%"\\]|%%|\\[abfnrtv?'"\\])*"$
 
   - id: traust-c-memory-safety-adjacent-deref-after-free
     languages: [c]
@@ -71,23 +71,33 @@ rules:
       confidence: MEDIUM
       cert: [MEM30-C]
     patterns:
+      - pattern: free($PTR)
       - pattern-either:
-          - pattern: |
+          - pattern-inside: |
               free($PTR);
               return *$PTR;
-          - pattern: |
+          - pattern-inside: |
               free($PTR);
               *$PTR = $VALUE;
-      - pattern-not-inside: |
-          $RET $FUNC(..., $TYPE (*free)(...), ...) { ... }
-      - pattern-not-inside: |
-          $RET $FUNC(..., $TYPE free, ...) { ... }
-      - pattern-not-inside: |
-          $TYPE (*free)(...) = $INIT;
-          ...
-      - pattern-not-inside: |
-          $TYPE free = $INIT;
-          ...
+      # Exclude the exact call when it directly uses a callback parameter
+      # or an immediately preceding pointer to a known local no-op.
+      - pattern-not:
+          patterns:
+            - pattern-either:
+                - pattern: |
+                    $RET $FUNC(..., $TYPE (*free)(...), ...) {
+                      $CALL;
+                      ...
+                    }
+                - pattern: |
+                    static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                    ...
+                    $RET $FUNC($INPUT_TYPE *$PTR) {
+                      $TYPE (*free)(...) = $CALLBACK;
+                      $CALL;
+                      ...
+                    }
+            - focus-metavariable: $CALL
       - metavariable-regex:
           metavariable: $PTR
           regex: '^[A-Za-z_][A-Za-z0-9_]*$'

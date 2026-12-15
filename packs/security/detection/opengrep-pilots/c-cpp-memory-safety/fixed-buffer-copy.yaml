@@ -12,33 +12,69 @@ rules:
       confidence: MEDIUM
       cert: [ARR38-C]
     patterns:
+      # Suppress the exact first call after the array declaration when a
+      # parameter binds the name, not all calls within the function.
       - pattern-either:
           - pattern: std::memcpy($DEST, $SOURCE, $COUNT)
           - pattern: std::memmove($DEST, $SOURCE, $COUNT)
           - patterns:
               - pattern: memcpy($DEST, $SOURCE, $COUNT)
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE (*memcpy)(...), ...) { ... }
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE memcpy, ...) { ... }
-              - pattern-not-inside: |
-                  $TYPE (*memcpy)(...) = $INIT;
-                  ...
-              - pattern-not-inside: |
-                  $TYPE memcpy = $INIT;
-                  ...
+              - pattern-not:
+                  patterns:
+                    - pattern-either:
+                        - pattern: |
+                            $RET $FUNC(..., $TYPE (*memcpy)(...), ...) {
+                              $CHAR $DEST[$CAPACITY];
+                              $CALL;
+                              ...
+                            }
+                        - pattern: |
+                            $RET $FUNC(..., $TYPE memcpy, ...) {
+                              $CHAR $DEST[$CAPACITY];
+                              $CALL;
+                              ...
+                            }
+                    - focus-metavariable: $CALL
           - patterns:
               - pattern: memmove($DEST, $SOURCE, $COUNT)
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE (*memmove)(...), ...) { ... }
-              - pattern-not-inside: |
-                  $RET $FUNC(..., $TYPE memmove, ...) { ... }
-              - pattern-not-inside: |
-                  $TYPE (*memmove)(...) = $INIT;
-                  ...
-              - pattern-not-inside: |
-                  $TYPE memmove = $INIT;
-                  ...
+              - pattern-not:
+                  patterns:
+                    - pattern-either:
+                        - pattern: |
+                            $RET $FUNC(..., $TYPE (*memmove)(...), ...) {
+                              $CHAR $DEST[$CAPACITY];
+                              $CALL;
+                              ...
+                            }
+                        - pattern: |
+                            $RET $FUNC(..., $TYPE memmove, ...) {
+                              $CHAR $DEST[$CAPACITY];
+                              $CALL;
+                              ...
+                            }
+                    - focus-metavariable: $CALL
+          # Match local aliases by their qualified initializer and call in
+          # the same statement list, even when the alias has another name.
+          # The parser matches deduced auto through a type metavariable.
+          - patterns:
+              - pattern-either:
+                  - pattern: |
+                      $TYPE $ALIAS = std::memcpy;
+                      ...
+                      $ALIAS($DEST, $SOURCE, $COUNT);
+                  - pattern: |
+                      $TYPE (*$ALIAS)(...) = std::memcpy;
+                      ...
+                      $ALIAS($DEST, $SOURCE, $COUNT);
+                  - pattern: |
+                      $TYPE $ALIAS = std::memmove;
+                      ...
+                      $ALIAS($DEST, $SOURCE, $COUNT);
+                  - pattern: |
+                      $TYPE (*$ALIAS)(...) = std::memmove;
+                      ...
+                      $ALIAS($DEST, $SOURCE, $COUNT);
+              - focus-metavariable: $DEST
       - pattern-either:
           - pattern-inside: |
               char $DEST[$CAPACITY];
@@ -57,3 +93,4 @@ rules:
       - metavariable-comparison:
           metavariable: $COUNT
           comparison: $COUNT > $CAPACITY
+      - focus-metavariable: $DEST
