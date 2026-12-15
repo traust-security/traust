@@ -293,3 +293,35 @@ bool return_wrapped_noop(const char (&source)[12]) {
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     return copied(copy(destination, source, 12));
 }
+
+static bool accepted(bool result) {
+    return result;
+}
+
+bool return_nested_copy(const char (&source)[12]) {
+    char destination[8];
+    auto copy = &std::memcpy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return accepted(copied(copy(destination, source, 12)));
+}
+
+bool return_nested_noop(const char (&source)[12]) {
+    char destination[8];
+    auto copy = &std::memcpy;
+    copy = skip_copy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return accepted(copied(copy(destination, source, 12)));
+}
+
+void remember_copy_alias(Copier *alias);
+bool restore_remembered_alias();
+bool copied_with_default(void *result, bool restored = restore_remembered_alias());
+
+bool return_copy_with_escaped_alias(const char (&source)[12]) {
+    char destination[8];
+    auto copy = &std::memcpy;
+    remember_copy_alias(&copy);
+    copy = skip_copy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return copied_with_default(copy(destination, source, 12));
+}

@@ -144,22 +144,16 @@ rules:
                         $RET $FUNC(...) {
                           ...
                           $ALIAS = $WRAPPER;
-                          return $ALIAS($DEST, $SOURCE, $COUNT);
-                          ...
-                        }
-                    - pattern: |
-                        static void *$WRAPPER(void *$ARG, const void *, std::size_t) { return $ARG; }
-                        ...
-                        $RET $FUNC(...) {
-                          ...
-                          $ALIAS = $WRAPPER;
-                          return $OUTER($ALIAS($DEST, $SOURCE, $COUNT));
+                          return <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
                           ...
                         }
                 - focus-metavariable: $DEST
             # Anchor the flat caller prefix to initialization of the same
             # copy alias, then require that alias on both the rebind and use.
             # Avoid borrowing an unrelated initializer or a shadowed wrapper.
+            # A wrapped return may evaluate default arguments first. Only
+            # suppress a chain of sole-argument calls when the local pointer
+            # had no use after initialization and could not have escaped.
             - pattern-inside:
                 patterns:
                   - pattern-regex: >-
@@ -169,12 +163,15 @@ rules:
                         \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*?
                         \b (?P<TARGET>[A-Za-z_]\w*)
                         (?:\s*\)\s*\([^;{}#\\'"]*\))? \s* = \s* &? \s*
-                        std \s* :: \s* (?:memcpy|memmove) \s* ;
-                        [^{}#\\'"]*?
+                        std \s* :: \s* (?:memcpy|memmove) \s*
+                        (?P<HISTORY> ; [^{}#\\'"]*? )
                       )
                       ^[ \t]* (?P<REBOUND>[A-Za-z_]\w*) \s* = \s* (?P<BIND>[A-Za-z_]\w*) \s* ;
-                      [^;{}#]*? \b (?:[A-Za-z_]\w* \s* \( \s*)?
-                      (?P<CALLEE>[A-Za-z_]\w*) \s* \( [^;{}#]* ;
+                      \s* (?: //[^\n]*\n \s* )?
+                      (?: return \s+ | [A-Za-z_][\w \t:*&<>]* \s* = \s* )?
+                      (?P<OPEN>[\w( \t\r\n]*? \b (?P<CALLEE>[A-Za-z_]\w*) \s* \()
+                      \s* [A-Za-z_]\w* \s* , \s* [A-Za-z_]\w* \s* , \s* [0-9]+ \s*
+                      \) [)\s]* ;
                   - metavariable-comparison:
                       metavariable: $BIND
                       comparison: >-
@@ -186,6 +183,8 @@ rules:
                   str($WRAPPER) == str($BIND) and str($ALIAS) == str($TARGET)
                   and str($ALIAS) == str($REBOUND) and str($ALIAS) == str($CALLEE)
                   and str($FUNC) == str($CALLER)
+                  and (not re.match("(?s).*\\(.*\\(", str($OPEN))
+                  or str($ALIAS) not in str($HISTORY))
             - metavariable-regex:
                 metavariable: $SOURCE
                 regex: '^[A-Za-z_][A-Za-z0-9_]*$'
