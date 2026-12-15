@@ -275,6 +275,10 @@ def test_the_lane_writes_its_reports_and_keeps_its_exit_codes(
     quality.rule_lane = Door(result)
     rc, out, err = call(sweep.call_rule_lane, out=None, draft_limit=6, skip_sweep=False)
     assert rc == code
+    # the runner records the claimed command's outcome from the last stdout line: it must
+    # parse as a JobResult — anything else is recorded runner-crashed whatever the exit code.
+    job = json.loads(out.strip().splitlines()[-1])
+    assert job["outcome"] == ("failed" if (result.failed or result.delta is None) else "succeeded")
     metrics = tmp_path / "pt" / "metrics" / "rule-mining"
     assert "[mine] mined" in out
     if result.delta is None:
@@ -320,8 +324,9 @@ def test_the_lane_rechecks_the_config_homes_allowlist(
 
 def test_a_lane_core_refuses_is_exit_2(quality: SimpleNamespace, tmp_path: Path) -> None:
     quality.rule_lane = Door(ConfigError("no object store configured"))
-    rc, _, err = call(sweep.call_rule_lane, out=tmp_path, draft_limit=6, skip_sweep=False)
+    rc, out, err = call(sweep.call_rule_lane, out=tmp_path, draft_limit=6, skip_sweep=False)
     assert rc == 2 and "object store" in err
+    assert json.loads(out.strip().splitlines()[-1])["outcome"] == "failed"
 
 
 EXPECTED = {
