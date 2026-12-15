@@ -96,19 +96,19 @@ rules:
                       - pattern: |
                           $TYPE $ALIAS = std::$COPY;
                           ...
-                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                          return <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
                       - pattern: |
                           $TYPE $ALIAS = &std::$COPY;
                           ...
-                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                          return <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
                       - pattern: |
                           $TYPE (*$ALIAS)(...) = std::$COPY;
                           ...
-                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                          return <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
                       - pattern: |
                           $TYPE (*$ALIAS)(...) = &std::$COPY;
                           ...
-                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                          return <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
                   - metavariable-regex:
                       metavariable: $COPY
                       regex: '^(memcpy|memmove)$'
@@ -121,7 +121,7 @@ rules:
             - patterns:
                 - pattern-either:
                     - pattern: |
-                        static void *$WRAPPER(void *$ARG, ...) { return $ARG; }
+                        static void *$WRAPPER(void *$ARG, const void *, std::size_t) { return $ARG; }
                         ...
                         $RET $FUNC(...) {
                           ...
@@ -130,7 +130,7 @@ rules:
                           ...
                         }
                     - pattern: |
-                        static void *$WRAPPER(void *$ARG, ...) { return $ARG; }
+                        static void *$WRAPPER(void *$ARG, const void *, std::size_t) { return $ARG; }
                         ...
                         $RET $FUNC(...) {
                           ...
@@ -139,7 +139,7 @@ rules:
                           ...
                         }
                     - pattern: |
-                        static void *$WRAPPER(void *$ARG, ...) { return $ARG; }
+                        static void *$WRAPPER(void *$ARG, const void *, std::size_t) { return $ARG; }
                         ...
                         $RET $FUNC(...) {
                           ...
@@ -148,17 +148,23 @@ rules:
                           ...
                         }
                 - focus-metavariable: $DEST
-            # The AST pattern establishes the wrapper body and the adjacent
-            # statements. Also require a simple function prefix with a local
-            # pointer alias and no earlier mention of the wrapper identifier.
+            # Anchor the flat caller prefix to initialization of the same
+            # copy alias, then require that alias on both the rebind and use.
+            # Avoid borrowing an unrelated initializer or a shadowed wrapper.
             - pattern-inside:
                 patterns:
                   - pattern-regex: >-
                       (?mx)
                       ^[ \t]* [A-Za-z_]\w* [\w \t:*&<>]*? \b (?P<CALLER>[A-Za-z_]\w*) \s*
-                      (?P<PREFIX> \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*? )
-                      \b (?P<TARGET>[A-Za-z_]\w*) \s* = \s* (?P<BIND>[A-Za-z_]\w*) \s* ;
-                      [^;{}#]* ;
+                      (?P<PREFIX>
+                        \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*?
+                        \b (?P<TARGET>[A-Za-z_]\w*)
+                        (?:\s*\)\s*\([^;{}#\\'"]*\))? \s* = \s* &? \s*
+                        std \s* :: \s* (?:memcpy|memmove) \s* ;
+                        [^{}#\\'"]*?
+                      )
+                      ^[ \t]* (?P<REBOUND>[A-Za-z_]\w*) \s* = \s* (?P<BIND>[A-Za-z_]\w*) \s* ;
+                      [^;{}#]*? \b (?P<CALLEE>[A-Za-z_]\w*) \s* \( [^;{}#]* ;
                   - metavariable-comparison:
                       metavariable: $BIND
                       comparison: >-
@@ -168,6 +174,7 @@ rules:
                 metavariable: $WRAPPER
                 comparison: >-
                   str($WRAPPER) == str($BIND) and str($ALIAS) == str($TARGET)
+                  and str($ALIAS) == str($REBOUND) and str($ALIAS) == str($CALLEE)
                   and str($FUNC) == str($CALLER)
             - metavariable-regex:
                 metavariable: $SOURCE
@@ -189,12 +196,12 @@ rules:
                         metavariable: $ALIAS_TYPE
                         regex: '^auto$'
                 - pattern-inside: |
-                    $POINTER_RET (*$ALIAS)(...) = std::$COPY;
+                    void *(*$ALIAS)(void *, const void *, std::size_t) = std::$COPY;
                     ...
                     $ALIAS = $WRAPPER;
                     ...
                 - pattern-inside: |
-                    $POINTER_RET (*$ALIAS)(...) = &std::$COPY;
+                    void *(*$ALIAS)(void *, const void *, std::size_t) = &std::$COPY;
                     ...
                     $ALIAS = $WRAPPER;
                     ...

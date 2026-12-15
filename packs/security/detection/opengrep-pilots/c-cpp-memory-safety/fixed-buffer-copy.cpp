@@ -122,6 +122,7 @@ void copy_with_restored_alias(const char (&source)[12]) {
 void initialize_with_benign_rebind(const char (&source)[12]) {
     char destination[8];
     void *(*copy)(void *, const void *, std::size_t) = &std::memcpy;
+    const auto *unrelated = source;
     copy = skip_copy;
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     auto result = copy(destination, source, 12);
@@ -249,4 +250,38 @@ void *return_benign_result(const char (&source)[12]) {
     memmove = skip_copy;
     // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
     return memmove(destination, source, 12);
+}
+
+static void *overloaded_copy(void *destination) {
+    return destination;
+}
+
+static void *overloaded_copy(void *destination, const void *source, std::size_t count) {
+    return std::memcpy(destination, source, count);
+}
+
+void copy_with_forwarding_overload(const char (&source)[12]) {
+    char destination[8];
+    void *(*copy)(void *, const void *, std::size_t) = &std::memcpy;
+    copy = overloaded_copy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    copy(destination, source, 12);
+}
+
+static bool copied(void *result) {
+    return result != nullptr;
+}
+
+bool return_wrapped_copy(const char (&source)[12]) {
+    char destination[8];
+    auto copy = &std::memcpy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return copied(copy(destination, source, 12));
+}
+
+bool return_wrapped_bounded_copy(const char (&source)[12]) {
+    char destination[8];
+    auto copy = &std::memcpy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return copied(copy(destination, source, 8));
 }
