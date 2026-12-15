@@ -104,12 +104,6 @@ void copy_with_rebound_alias(const char (&source)[12], bool skip) {
     if (skip) { copy = skip_copy; }
     // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
     copy(destination, source, 12);
-    copy = skip_copy;
-    int unrelated = 0;
-    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
-    copy(destination, source, 12);
-    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
-    auto result = copy(destination, source, 12);
     // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
     std::memcpy(destination, source, 12);
 }
@@ -118,7 +112,141 @@ void copy_with_restored_alias(const char (&source)[12]) {
     char destination[8];
     auto copy = std::memmove;
     copy = skip_copy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    copy(destination, source, 12);
     copy = std::memmove;
     // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
     copy(destination, source, 12);
+}
+
+void initialize_with_benign_rebind(const char (&source)[12]) {
+    char destination[8];
+    void *(*copy)(void *, const void *, std::size_t) = &std::memcpy;
+    copy = skip_copy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    auto result = copy(destination, source, 12);
+}
+
+void copy_with_conditional_restore(const char (&source)[12], bool restore) {
+    char destination[8];
+    auto copy = std::memcpy;
+    copy = skip_copy;
+    if (restore) { copy = std::memmove; }
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    copy(destination, source, 12);
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    auto result = copy(destination, source, 12);
+}
+
+using Copier = void *(*)(void *, const void *, std::size_t);
+
+static void restore_copy(Copier *copy) {
+    *copy = std::memcpy;
+}
+
+void copy_with_indirect_restore(const char (&source)[12]) {
+    char destination[8];
+    auto copy = std::memcpy;
+    copy = skip_copy;
+    restore_copy(&copy);
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    copy(destination, source, 12);
+}
+
+static void *forward_copy(void *destination, const void *source, std::size_t count) {
+    return std::memcpy(destination, source, count);
+}
+
+static void *copy_then_return_destination(void *destination, const void *source, std::size_t count) {
+    std::memmove(destination, source, count);
+    return destination;
+}
+
+void copy_with_forwarding_wrappers(const char (&source)[12]) {
+    char destination[8];
+    auto copy = std::memcpy;
+    copy = forward_copy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    copy(destination, source, 12);
+    copy = copy_then_return_destination;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    auto result = copy(destination, source, 12);
+}
+
+void initialize_with_forwarding_wrapper(const char (&source)[12]) {
+    char destination[8];
+    auto copy = std::memcpy;
+    copy = forward_copy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    auto result = copy(destination, source, 12);
+}
+
+void copy_with_unknown_wrapper(const char (&source)[12], Copier wrapper) {
+    char destination[8];
+    auto copy = std::memcpy;
+    copy = wrapper;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    copy(destination, source, 12);
+}
+
+void copy_with_shadowed_wrapper(const char (&source)[12]) {
+    char destination[8];
+    auto copy = std::memcpy;
+    void *(*skip_copy)(void *, const void *, std::size_t) = std::memmove;
+    copy = skip_copy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    copy(destination, source, 12);
+}
+
+void copy_with_wrapper_parameter(const char (&source)[12], Copier skip_copy) {
+    char destination[8];
+    auto copy = std::memcpy;
+    copy = skip_copy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    auto result = copy(destination, source, 12);
+}
+
+void copy_with_wrapper_shadow_in_block(const char (&source)[12]) {
+    auto skip_copy = std::memmove;
+    {
+        char destination[8];
+        auto copy = std::memcpy;
+        copy = skip_copy;
+        // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+        copy(destination, source, 12);
+    }
+}
+
+void copy_with_benign_standard_name(const char (&source)[12]) {
+    char destination[8];
+    auto memcpy = std::memcpy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    memcpy(destination, source, 12);
+    memcpy = skip_copy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    memcpy(destination, source, 12);
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    std::memcpy(destination, source, 12);
+}
+
+void *return_copy_result(const char (&source)[12]) {
+    char destination[8];
+    void *(*copy)(void *, const void *, std::size_t) = std::memcpy;
+    // ruleid: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return copy(destination, source, 12);
+}
+
+void *return_bounded_copy_result(const char (&source)[12]) {
+    char destination[8];
+    auto copy = &std::memcpy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return copy(destination, source, 8);
+}
+
+void *return_benign_result(const char (&source)[12]) {
+    char destination[8];
+    auto memmove = std::memmove;
+    memmove = skip_copy;
+    // ok: traust-c-cpp-memory-safety-fixed-buffer-copy
+    return memmove(destination, source, 12);
 }

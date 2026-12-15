@@ -61,6 +61,9 @@ rules:
   - id: traust-c-memory-safety-adjacent-deref-after-free
     languages: [c]
     severity: WARNING
+    options:
+      go_deeper_stmt: false
+      constant_propagation: false
     message: >-
       The same pointer is dereferenced immediately after this call. If it
       resolves to standard free, the storage has already been released.
@@ -84,32 +87,42 @@ rules:
       - pattern-not:
           patterns:
             - pattern-either:
-                - pattern: |
-                    $RET $FUNC(..., $TYPE (*free)(...), ...) {
-                      $CALL;
-                      ...
-                    }
                 - patterns:
                     - pattern: |
-                        static void $CALLBACK(void *$ARG) { (void)$ARG; }
-                        ...
-                        $RET $FUNC(...) {
-                          $TYPE (*free)(...) = $CALLBACK;
+                        $RET $FUNC(..., $TYPE (*free)(...), ...) {
                           $CALL;
                           ...
                         }
-                    # A same-named parameter can shadow the no-op.
-                    - pattern-not:
-                        pattern-either:
-                          - pattern: |
-                              static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                    - focus-metavariable: $CALL
+                - patterns:
+                    - patterns:
+                        - pattern: |
+                            static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                            ...
+                            $RET $FUNC(...) {
                               ...
-                              $RET $FUNC(..., $PARAM (*$CALLBACK)(...), ...) { ... }
-                          - pattern: |
-                              static void $CALLBACK(void *$ARG) { (void)$ARG; }
+                              $TYPE (*free)(...) = $CALLBACK;
+                              $CALL;
                               ...
-                              $RET $FUNC(..., $PARAM $CALLBACK, ...) { ... }
-            - focus-metavariable: $CALL
+                            }
+                        - focus-metavariable: $CALL
+                    # The callback name must not occur in the parameters or
+                    # preceding statements of this simple function body.
+                    - pattern-inside:
+                        patterns:
+                          - pattern-regex: >-
+                              (?mx)
+                              ^[ \t]* [A-Za-z_]\w* [\w \t:*]*? \b (?P<CALLER>[A-Za-z_]\w*) \s*
+                              (?P<PREFIX> \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*? )
+                              \b void \s* \( \s* \* \s* free \s* \)
+                              \s* \( [^;{}#\\'"]*? \) \s* = \s* (?P<BIND>[A-Za-z_]\w*) \s* ;
+                              [^;{}#]* ;
+                          - metavariable-comparison:
+                              metavariable: $BIND
+                              comparison: str($BIND) not in str($PREFIX) and "*/" not in str($PREFIX)
+                    - metavariable-comparison:
+                        metavariable: $CALLBACK
+                        comparison: str($CALLBACK) == str($BIND) and str($FUNC) == str($CALLER)
       - metavariable-regex:
           metavariable: $PTR
           regex: '^[A-Za-z_][A-Za-z0-9_]*$'

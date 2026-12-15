@@ -176,6 +176,7 @@ int read_after_local_callback(int *value) {
 }
 
 int read_after_local_callback_with_extra(int *value, int extra) {
+    (void)extra;
     void (*free)(void *) = preserve_storage;
     // ok: traust-c-memory-safety-adjacent-deref-after-free
     free(value);
@@ -187,6 +188,24 @@ int read_after_shadowing_local_callback(int *value, void (*preserve_storage)(voi
     // ruleid: traust-c-memory-safety-adjacent-deref-after-free
     free(value);
     return *value;
+}
+
+int read_after_local_shadow(int *value) {
+    void (*preserve_storage)(void *) = free;
+    void (*free)(void *) = preserve_storage;
+    // ruleid: traust-c-memory-safety-adjacent-deref-after-free
+    free(value);
+    return *value;
+}
+
+int read_after_callback_shadow_in_block(int *value) {
+    {
+        void (*preserve_storage)(void *) = free;
+        void (*free)(void *) = preserve_storage;
+        // ruleid: traust-c-memory-safety-adjacent-deref-after-free
+        free(value);
+        return *value;
+    }
 }
 
 int read_after_free_alias(int *value) {

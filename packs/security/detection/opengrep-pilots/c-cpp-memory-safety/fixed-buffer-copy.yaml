@@ -6,6 +6,7 @@ rules:
       # Ellipses between statements must not borrow a nested assignment.
       go_deeper_stmt: false
       vardef_assign: false
+      constant_propagation: false
     message: >-
       This literal byte count exceeds the declared destination capacity.
       Verify that the callee copies that many bytes, and bound the copy by
@@ -16,49 +17,48 @@ rules:
       confidence: MEDIUM
       cert: [ARR38-C]
     patterns:
-      # Suppress the exact first call after the array declaration when a
-      # parameter binds the name, not all calls within the function.
-      - pattern-either:
-          - pattern: std::memcpy($DEST, $SOURCE, $COUNT)
-          - pattern: std::memmove($DEST, $SOURCE, $COUNT)
-          - patterns:
-              - pattern: memcpy($DEST, $SOURCE, $COUNT)
-              - pattern-not:
-                  patterns:
-                    - pattern-either:
-                        - pattern: |
-                            $RET $FUNC(..., $TYPE (*memcpy)(...), ...) {
-                              $CHAR $DEST[$CAPACITY];
-                              $CALL;
-                              ...
-                            }
-                        - pattern: |
-                            $RET $FUNC(..., $TYPE memcpy, ...) {
-                              $CHAR $DEST[$CAPACITY];
-                              $CALL;
-                              ...
-                            }
-                    - focus-metavariable: $CALL
-          - patterns:
-              - pattern: memmove($DEST, $SOURCE, $COUNT)
-              - pattern-not:
-                  patterns:
-                    - pattern-either:
-                        - pattern: |
-                            $RET $FUNC(..., $TYPE (*memmove)(...), ...) {
-                              $CHAR $DEST[$CAPACITY];
-                              $CALL;
-                              ...
-                            }
-                        - pattern: |
-                            $RET $FUNC(..., $TYPE memmove, ...) {
-                              $CHAR $DEST[$CAPACITY];
-                              $CALL;
-                              ...
-                            }
-                    - focus-metavariable: $CALL
-          # Keep the declaration and use in the same statement list.
-          - patterns:
+      - patterns:
+          # Remove parameter-shadowed direct calls at the exact use.
+          - pattern-either:
+              - pattern: std::memcpy($DEST, $SOURCE, $COUNT)
+              - pattern: std::memmove($DEST, $SOURCE, $COUNT)
+              - patterns:
+                  - pattern: memcpy($DEST, $SOURCE, $COUNT)
+                  - pattern-not:
+                      patterns:
+                        - pattern-either:
+                            - pattern: |
+                                $RET $FUNC(..., $TYPE (*memcpy)(...), ...) {
+                                  $CHAR $DEST[$CAPACITY];
+                                  $CALL;
+                                  ...
+                                }
+                            - pattern: |
+                                $RET $FUNC(..., $TYPE memcpy, ...) {
+                                  $CHAR $DEST[$CAPACITY];
+                                  $CALL;
+                                  ...
+                                }
+                        - focus-metavariable: $CALL
+              - patterns:
+                  - pattern: memmove($DEST, $SOURCE, $COUNT)
+                  - pattern-not:
+                      patterns:
+                        - pattern-either:
+                            - pattern: |
+                                $RET $FUNC(..., $TYPE (*memmove)(...), ...) {
+                                  $CHAR $DEST[$CAPACITY];
+                                  $CALL;
+                                  ...
+                                }
+                            - pattern: |
+                                $RET $FUNC(..., $TYPE memmove, ...) {
+                                  $CHAR $DEST[$CAPACITY];
+                                  $CALL;
+                                  ...
+                                }
+                        - focus-metavariable: $CALL
+              # Keep the declaration and use in the same statement list.
               - patterns:
                   - pattern-either:
                       - pattern: |
@@ -93,58 +93,114 @@ rules:
                           $TYPE (*$ALIAS)(...) = &std::$COPY;
                           ...
                           $RESULT_TYPE $RESULT = <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
-                  - focus-metavariable: $DEST
-              - metavariable-regex:
-                  metavariable: $COPY
-                  regex: '^(memcpy|memmove)$'
-              # Exclude an exact use after a direct assignment to a defined
-              # wrapper, not an unknown function pointer or a conditional write.
-              - pattern-not:
-                  patterns:
+                      - pattern: |
+                          $TYPE $ALIAS = std::$COPY;
+                          ...
+                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                      - pattern: |
+                          $TYPE $ALIAS = &std::$COPY;
+                          ...
+                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                      - pattern: |
+                          $TYPE (*$ALIAS)(...) = std::$COPY;
+                          ...
+                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                      - pattern: |
+                          $TYPE (*$ALIAS)(...) = &std::$COPY;
+                          ...
+                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                  - metavariable-regex:
+                      metavariable: $COPY
+                      regex: '^(memcpy|memmove)$'
+          - focus-metavariable: $DEST
+      # Apply the same exact-use exclusion to both the bare-name and alias
+      # branches. A destination-only wrapper must be assigned immediately
+      # before the use; any intervening statement leaves the call reportable.
+      - pattern-not:
+          patterns:
+            - patterns:
+                - pattern-either:
+                    - pattern: |
+                        static void *$WRAPPER(void *$ARG, ...) { return $ARG; }
+                        ...
+                        $RET $FUNC(...) {
+                          ...
+                          $ALIAS = $WRAPPER;
+                          $ALIAS($DEST, $SOURCE, $COUNT);
+                          ...
+                        }
+                    - pattern: |
+                        static void *$WRAPPER(void *$ARG, ...) { return $ARG; }
+                        ...
+                        $RET $FUNC(...) {
+                          ...
+                          $ALIAS = $WRAPPER;
+                          $RESULT_TYPE $RESULT = $ALIAS($DEST, $SOURCE, $COUNT);
+                          ...
+                        }
+                    - pattern: |
+                        static void *$WRAPPER(void *$ARG, ...) { return $ARG; }
+                        ...
+                        $RET $FUNC(...) {
+                          ...
+                          $ALIAS = $WRAPPER;
+                          return $ALIAS($DEST, $SOURCE, $COUNT);
+                          ...
+                        }
+                - focus-metavariable: $DEST
+            # The AST pattern establishes the wrapper body and the adjacent
+            # statements. Also require a simple function prefix with a local
+            # pointer alias and no earlier mention of the wrapper identifier.
+            - pattern-inside:
+                patterns:
+                  - pattern-regex: >-
+                      (?mx)
+                      ^[ \t]* [A-Za-z_]\w* [\w \t:*&<>]*? \b (?P<CALLER>[A-Za-z_]\w*) \s*
+                      (?P<PREFIX> \([^;{}#\\'"]*\) \s* \{ [^{}#\\'"]*? )
+                      \b (?P<TARGET>[A-Za-z_]\w*) \s* = \s* (?P<BIND>[A-Za-z_]\w*) \s* ;
+                      [^;{}#]* ;
+                  - metavariable-comparison:
+                      metavariable: $BIND
+                      comparison: >-
+                        str($BIND) not in str($PREFIX) and "*/" not in str($PREFIX)
+                        and not re.match("(?s).*\\busing\\b", str($PREFIX))
+            - metavariable-comparison:
+                metavariable: $WRAPPER
+                comparison: >-
+                  str($WRAPPER) == str($BIND) and str($ALIAS) == str($TARGET)
+                  and str($FUNC) == str($CALLER)
+            - metavariable-regex:
+                metavariable: $SOURCE
+                regex: '^[A-Za-z_][A-Za-z0-9_]*$'
+            - pattern-either:
+                - patterns:
                     - pattern-either:
-                        - pattern: |
-                            void *$WRAPPER(...) { ... }
+                        - pattern-inside: |
+                            $ALIAS_TYPE $ALIAS = std::$COPY;
                             ...
-                            $RET $FUNC(...) {
-                              ...
-                              $ALIAS = $WRAPPER;
-                              ...
-                              $ALIAS($DEST, $SOURCE, $COUNT);
-                              ...
-                            }
-                        - pattern: |
-                            void *$WRAPPER(...) { ... }
+                            $ALIAS = $WRAPPER;
                             ...
-                            $RET $FUNC(...) {
-                              ...
-                              $ALIAS = $WRAPPER;
-                              ...
-                              $RESULT_TYPE $RESULT = <... $ALIAS($DEST, $SOURCE, $COUNT) ...>;
-                              ...
-                            }
-                    # Preserve candidates when the name is shadowed by a
-                    # parameter or a later direct assignment is present.
-                    - pattern-not:
-                        pattern-either:
-                          - pattern: |
-                              void *$WRAPPER(...) { ... }
-                              ...
-                              $RET $FUNC(..., $PARAM (*$WRAPPER)(...), ...) { ... }
-                          - pattern: |
-                              void *$WRAPPER(...) { ... }
-                              ...
-                              $RET $FUNC(..., $PARAM $WRAPPER, ...) { ... }
-                          - pattern: |
-                              void *$WRAPPER(...) { ... }
-                              ...
-                              $RET $FUNC(...) {
-                                ...
-                                $ALIAS = $WRAPPER;
-                                ...
-                                $ALIAS = $NEXT;
-                                ...
-                              }
-                    - focus-metavariable: $DEST
+                        - pattern-inside: |
+                            $ALIAS_TYPE $ALIAS = &std::$COPY;
+                            ...
+                            $ALIAS = $WRAPPER;
+                            ...
+                    - metavariable-regex:
+                        metavariable: $ALIAS_TYPE
+                        regex: '^auto$'
+                - pattern-inside: |
+                    $POINTER_RET (*$ALIAS)(...) = std::$COPY;
+                    ...
+                    $ALIAS = $WRAPPER;
+                    ...
+                - pattern-inside: |
+                    $POINTER_RET (*$ALIAS)(...) = &std::$COPY;
+                    ...
+                    $ALIAS = $WRAPPER;
+                    ...
+            - metavariable-regex:
+                metavariable: $COPY
+                regex: '^(memcpy|memmove)$'
       - pattern-either:
           - pattern-inside: |
               char $DEST[$CAPACITY];
