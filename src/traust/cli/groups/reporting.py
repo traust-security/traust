@@ -310,38 +310,51 @@ def _cvss_of(vector: str) -> tuple[float, str] | None:
 def runtime_harness_version() -> str:
     """The runtime's harness version: the installed traust package's version (the runtime's
     VERSION), plus the payload checkout's short commit when HARNESS_ROOT is a Git checkout
-    (`0.1.0-abc1234`; a runtime image without a checkout stamps `0.1.0`)."""
+    (`0.1.0-abc1234`; a runtime image without a checkout stamps `0.1.0`). A checkout whose
+    commit can't be read raises ValidationError."""
     from importlib.metadata import version
 
-    from traust.paths import HARNESS_ROOT
+    from traust import paths
 
     stamped = version("traust")
-    if (HARNESS_ROOT / ".git").exists():
-        sha = subprocess.run(
-            ["git", "-C", str(HARNESS_ROOT), "rev-parse", "--short=7", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
-        if re.fullmatch(r"[0-9a-f]{7,40}", sha):
-            stamped = f"{stamped}-{sha}"
+    if (paths.HARNESS_ROOT / ".git").exists():
+        try:
+            sha = subprocess.run(
+                ["git", "-C", str(paths.HARNESS_ROOT), "rev-parse", "--short=7", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+        except OSError as exc:
+            raise ValidationError(
+                f"cannot stamp harness_version: git can't read the payload checkout: {exc}"
+            ) from exc
+        if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+            raise ValidationError(
+                "cannot stamp harness_version: no commit for the payload checkout at "
+                f"{paths.HARNESS_ROOT}"
+            )
+        stamped = f"{stamped}-{sha}"
     return stamped
 
 
 def _stamp_harness_version(document: dict) -> str | None:
     """Set metadata.additional.harness_version to the runtime's; the change, or None when the
-    report already carries it. Core's version-gated report checks read this stamp."""
+    report already carries it. Core's version-gated report checks read this stamp. Raises
+    ValidationError when the report has no object to stamp or the version can't be read."""
     metadata = document.get("metadata")
     if not isinstance(metadata, dict):
-        return None  # the schema check reports a missing metadata object
-    additional = metadata.setdefault("additional", {})
+        raise ValidationError("metadata is not an object, so harness_version can't be stamped")
+    additional = metadata.get("additional", {})
     if not isinstance(additional, dict):
-        return None  # the schema check reports a malformed additional object
+        raise ValidationError(
+            "metadata.additional is not an object, so harness_version can't be stamped"
+        )
     stamped, before = runtime_harness_version(), additional.get("harness_version")
     if before == stamped:
         return None
-    additional["harness_version"] = stamped
-    return f"metadata.additional.harness_version: {before} -> {stamped}"
+    metadata["additional"] = {**additional, "harness_version": stamped}
+    return f"metadata.additional.harness_version: {before!r} -> {stamped!r}"
 
 
 def call_rate_cvss(args) -> int:
@@ -393,7 +406,11 @@ def call_rate_cvss(args) -> int:
             )
             cvss["score"], finding["severity"] = score, band
     rated = bool(changed)
-    stamp = _stamp_harness_version(document)
+    try:
+        stamp = _stamp_harness_version(document)
+    except ValidationError as exc:
+        stamp = None
+        failed.append(str(exc))
     if stamp:
         changed.append(stamp)
     for line in failed:

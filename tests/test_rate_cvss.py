@@ -6,9 +6,10 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 from traust.cli.groups.reporting import call_rate_cvss, runtime_harness_version
 
@@ -177,3 +178,60 @@ class TestRateCvssStampsHarnessVersion(unittest.TestCase):
 
         self.assertRegex(runtime_harness_version(), r"^\d+\.\d+\.\d+(-[0-9a-f]{7,40})?$")
         self.assertTrue(re.match(r"^\d+\.\d+\.\d+", runtime_harness_version()))
+
+
+class TestRateCvssStampFailures(unittest.TestCase):
+    """Qodo on #547: a report whose stamp can't be written, a checkout without Git, and a
+    report-controlled value in the status line."""
+
+    def _run(self, document, check=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x-security-audit.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            before = path.read_bytes()
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = call_rate_cvss(Namespace(report=path, vector=None, check=check))
+            return rc, path.read_bytes() == before, out.getvalue() + err.getvalue()
+
+    def test_malformed_metadata_fails_in_both_modes_without_writing(self):
+        finding = {"id": "A-3", "severity": "informational"}
+        for document in (
+            {"findings": [finding]},
+            {"metadata": [], "findings": [finding]},
+            {"metadata": {"additional": "x"}, "findings": [finding]},
+        ):
+            for check in (False, True):
+                with self.subTest(document=document, check=check):
+                    rc, unchanged, output = self._run(document, check)
+                    self.assertEqual(rc, 1)
+                    self.assertTrue(unchanged)
+                    self.assertIn("harness_version", output)
+
+    def test_a_checkout_without_git_fails_without_writing(self):
+        import traust.cli.groups.reporting as reporting
+
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / ".git").mkdir()
+            with (
+                mock.patch("traust.paths.HARNESS_ROOT", Path(root)),
+                mock.patch.object(
+                    reporting.subprocess, "run", side_effect=FileNotFoundError("git")
+                ),
+            ):
+                rc, unchanged, output = self._run(
+                    report({"id": "A-3", "severity": "informational"})
+                )
+        self.assertEqual(rc, 1)
+        self.assertTrue(unchanged)
+        self.assertIn("harness_version", output)
+
+    def test_a_stated_value_cannot_forge_a_status_line(self):
+        document = report({"id": "A-3", "severity": "informational"})
+        document["metadata"]["additional"] = {"harness_version": "x\nrate-cvss: forged"}
+        for check in (False, True):
+            with self.subTest(check=check):
+                _, _, output = self._run(json.loads(json.dumps(document)), check)
+                self.assertFalse(
+                    any(line.startswith("rate-cvss: forged") for line in output.splitlines())
+                )
