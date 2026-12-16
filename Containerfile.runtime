@@ -104,6 +104,9 @@ COPY packs/      /harness/packs/
 COPY config/     /harness/config/
 COPY docs/       /harness/docs/
 COPY bin/        /harness/bin/
+# harness_version() reads the harness pyproject (version + sha); without it every
+# impact analysis exits before preparing.
+COPY pyproject.toml /harness/pyproject.toml
 
 # owner 1001 (the image's USER) + group 0 (every container user's group on
 # OpenShift): writable both as the build-time smoke user (uid 1001, owner)
