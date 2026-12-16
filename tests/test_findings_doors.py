@@ -675,6 +675,10 @@ def test_recorded_audit_findings_are_ready_for_native_triage(
     document = _canonical_vuln_findings() if kind == "vuln_scan" else _canonical_report()
     if kind != "vuln_scan":
         document["metadata"]["repository"] = REPO
+    if kind in ("container", "rpm"):
+        document["metadata"]["audit_profile"] = kind  # Core reads the record's profile
+    if kind == "container":  # a container audit's identity is its image's digest
+        document["metadata"]["repository"] = "quay.io/example/widget-operator@sha256:" + "d" * 64
     report = tmp_path / "audit.json"
     report.write_text(json.dumps(document))
     original = report.read_bytes()

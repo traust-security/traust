@@ -244,6 +244,8 @@ def test_a_refusal_never_echoes_the_stated_value(pinned, tmp_path, capsys):
 
 def test_a_container_reports_image_digest_is_not_compared_with_the_source_sha(pinned, tmp_path):
     report = _report(pinned["sha"])
+    report["metadata"]["audit_profile"] = "container"  # Core reads a container record's profile
+    report["metadata"]["repository"] = "quay.io/example/widget-operator@sha256:" + "d" * 64
     report["metadata"]["commit"] = "sha256:" + "c" * 64
     assert _record(pinned, tmp_path, report, kind="container") == 0
     report["metadata"]["commit"] = "c" * 64

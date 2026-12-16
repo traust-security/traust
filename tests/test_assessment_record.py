@@ -268,7 +268,9 @@ def test_record_on_core_files_one_assessment_on_the_bare_commit(core_home, tmp_p
 
 
 def test_record_on_core_rerecording_a_report_is_the_same_run(core_home, tmp_path):
-    path = document(tmp_path, security_audit())
+    body = security_audit()
+    body["metadata"]["audit_profile"] = "rpm"  # Core reads an RPM record's profile
+    path = document(tmp_path, body)
     ids = set()
     for _ in range(2):
         rc, out = run(core_home, str(path), "--kind", "rpm", "--repo-url", URL, "--sha", SHA)
@@ -280,6 +282,9 @@ def test_record_on_core_rerecording_a_report_is_the_same_run(core_home, tmp_path
 @pytest.mark.parametrize("kind", ["container", "rpm"])
 def test_record_on_core_takes_a_reports_findings_in(core_home, tmp_path, kind):
     body = security_audit()
+    body["metadata"]["audit_profile"] = kind  # Core reads a container or RPM record's profile
+    if kind == "container":  # a container audit's identity is its image's digest
+        body["metadata"]["repository"] = "quay.io/example/widget-operator@sha256:" + "d" * 64
     rc, out = run(
         core_home, str(document(tmp_path, body)), "--kind", kind, "--repo-url", URL, "--sha", SHA
     )
