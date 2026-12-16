@@ -39,6 +39,17 @@ def test_validate_reads_the_schema_from_the_file_name(tmp_path, capsys):
     assert "Result: 1 FAILED" in out
 
 
+@pytest.mark.parametrize("canonical", [[], ["--schema", "report", "--canonical-write"]])
+def test_validate_accepts_a_harness_report_with_no_fingerprints(tmp_path, capsys, canonical):
+    report = _valid_report()
+    report["metadata"]["additional"] = {"harness_version": "0.1.0-abc1234"}
+    for finding in report["findings"]:
+        finding.pop("fingerprint", None)
+        finding.pop("fingerprint_algo", None)
+    path = _write(tmp_path / "widget-security-audit.json", report)
+    assert cli(["reporting", "validate", str(path), *canonical]) == 0, capsys.readouterr().out
+
+
 @pytest.mark.parametrize("schema", ["triage.schema.json", "contracts/triage.schema.json", "triage"])
 def test_validate_maps_a_schema_file_name_to_its_contract_schema(tmp_path, capsys, schema):
     report = _write(tmp_path / "widget-security-audit.json", _valid_report())
