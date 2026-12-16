@@ -1673,7 +1673,7 @@ the validator rejects a missing or unsupported entry.
 **Step 1 — Run the validator:**
 
 ```bash
-python3 -m traust.cli reporting rate-cvss <path-to-report.json>   # the CVSS calculator fills cvss.score and severity
+python3 -m traust.cli reporting rate-cvss <path-to-report.json>   # the CVSS calculator fills cvss.score and severity; stamps metadata.additional.harness_version from the runtime
 python3 -m traust.cli reporting validate <path-to-report.json>
 ```
 
@@ -1825,7 +1825,7 @@ Rules for batch prompts:
    enforcement-asymmetry findings (see Review Depth Heuristics).
 1. **Reference, don't restate.** Point the subagent at this file (`harnessing/3-audit/secure-code-audit/SKILL.md`) and at `contracts/schemas/report.schema.json` for structure. The prompt may add *target-specific* context (what the repo is, which surfaces to prioritize, output paths) — never field formats, ID schemes, or type information.
 2. **The validator is the source of truth.** Require the strict-mode validate → fix → re-validate loop verbatim (see *Report Validation*). A batch prompt that conflicts with the validator is wrong by definition.
-3. **Pin the harness version once.** Read `VERSION` at batch start and pass the same `harness_version` string to every subagent, so version-gated checks apply uniformly across the batch.
+3. **Don't type the harness version.** `reporting rate-cvss` stamps every report's `metadata.additional.harness_version` from the runtime, so a batch run from one runtime is stamped uniformly and version-gated checks apply the same way across it. Don't pass a `harness_version` string to subagents.
 4. **Spot-check the first report** of any new batch template against a recent known-good report before fanning out the remaining repositories.
 
 ## Integrations

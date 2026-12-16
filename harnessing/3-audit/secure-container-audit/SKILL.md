@@ -595,7 +595,7 @@ Key profile obligations for this skill:
 Identical gate to the other audit profiles — **a report is not complete until python3 -m traust.cli reporting validate exits with 0 errors**:
 
 ```bash
-python3 -m traust.cli reporting rate-cvss <path-to-report.json>   # the CVSS calculator fills cvss.score and severity
+python3 -m traust.cli reporting rate-cvss <path-to-report.json>   # the CVSS calculator fills cvss.score and severity; stamps metadata.additional.harness_version from the runtime
 python3 -m traust.cli reporting validate <path-to-report.json>
 python3 -m traust.cli reporting validate --strict <path-to-report.json>   # address warnings
 python3 -m traust.cli reporting render <path-to-report.json> -o <path-to-report.md>
