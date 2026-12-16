@@ -303,3 +303,44 @@ def test_validate_unsigned_control_keeps_ordinary_audit_reports_and_layers(
     assert cli(["reporting", "validate", str(path)]) == 0
     assert cli(["reporting", "validate", str(report), "--signing-pubkey", str(public_key)]) == 0
     assert cli(["reporting", "validate", str(tmp_path)]) == 0
+
+
+def _report_with_a_typed_score(score: float) -> dict:
+    """A report dated from core's severity-evidence rules whose high finding states `score`
+    for a vector the calculator scores 7.5 (high)."""
+    from traust_core.v1.services.reporting.checks import SEVERITY_EVIDENCE_SINCE
+
+    report = _valid_report()
+    report["metadata"]["date"] = SEVERITY_EVIDENCE_SINCE
+    report["findings"][0]["cvss"] = {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": score,
+    }
+    return report
+
+
+def test_validate_refuses_a_score_its_vector_does_not_compute_until_rate_cvss(tmp_path, capsys):
+    report = _write(tmp_path / "widget-security-audit.json", _report_with_a_typed_score(9.8))
+    assert cli(["reporting", "validate", str(report)]) == 1
+    out = capsys.readouterr().out
+    assert "cvss.score 9.8 is not 7.5" in out
+    assert "omit the score or state the computed one" in out
+    assert cli(["reporting", "rate-cvss", str(report)]) == 0
+    capsys.readouterr()
+    assert cli(["reporting", "validate", str(report)]) == 0
+    assert "  PASS  widget-security-audit.json" in capsys.readouterr().out
+
+
+def test_validate_refuses_a_severity_that_is_not_its_vectors_band(tmp_path, capsys):
+    document = _report_with_a_typed_score(7.5)
+    document["findings"][0]["severity"] = "critical"
+    report = _write(tmp_path / "widget-security-audit.json", document)
+    assert cli(["reporting", "validate", str(report)]) == 1
+    assert "severity 'critical' is not 'high'" in capsys.readouterr().out
+
+
+def test_validate_accepts_a_vector_without_a_score(tmp_path, capsys):
+    document = _report_with_a_typed_score(7.5)
+    del document["findings"][0]["cvss"]["score"]
+    report = _write(tmp_path / "widget-security-audit.json", document)
+    assert cli(["reporting", "validate", str(report)]) == 0
