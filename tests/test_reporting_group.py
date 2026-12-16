@@ -50,6 +50,25 @@ def test_validate_accepts_a_harness_report_with_no_fingerprints(tmp_path, capsys
     assert cli(["reporting", "validate", str(path), *canonical]) == 0, capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda f: f.update(remediation_effort="trivial"), "is a legacy label Core refuses"),
+        (lambda f: f.update(locations=[{"path": "."}]), "no usable location"),
+    ],
+    ids=["legacy-effort-label", "repo-root-path"],
+)
+def test_validate_refuses_what_cores_record_door_refuses(tmp_path, capsys, change, message):
+    """Core's report checks at recording (core #631) run in session too: a new audit's legacy
+    effort label or repo-root-only finding fails `reporting validate`, not only the record door."""
+    report = _valid_report()
+    report["metadata"]["date"] = "2026-12-16"
+    change(report["findings"][0])
+    path = _write(tmp_path / "widget-security-audit.json", report)
+    assert cli(["reporting", "validate", str(path)]) == 1
+    assert message in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("schema", ["triage.schema.json", "contracts/triage.schema.json", "triage"])
 def test_validate_maps_a_schema_file_name_to_its_contract_schema(tmp_path, capsys, schema):
     report = _write(tmp_path / "widget-security-audit.json", _valid_report())
