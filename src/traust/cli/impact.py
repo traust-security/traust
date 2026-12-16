@@ -272,22 +272,21 @@ def _analyze_commit(
                 shared.release()
     # a caller under a lease names the records made before its loss: record into its list too
     recorded: list[tuple[str, str, ImpactAnalysis]] = [] if record_into is None else record_into
-    for item in prepared:
-        source = Provenance(
-            run_id=uuid.uuid4(),
-            source=SourceType.IMPACT_REPORT,
-            occurred_at=datetime.now(UTC),
-        )
-        doc = item.document(version, feature_desc)
-        done = exposure.record(
-            ref_id,
-            doc,
-            source,
-            run_order_id=run_order_id,
-            worker=worker,
-            lease_generation=lease_generation,
-        )
-        recorded.append((item.subject.repository_url, item.subject.sha, done))
+    # one scope, one transaction: every member lands whole, stamped with the scope's
+    # preparation time — the run's identity, which the fleet reads answer from the rows
+    docs = [item.document(version, feature_desc) for item in prepared]
+    done = exposure.record_scope(
+        ref_id,
+        prepared,
+        docs,
+        run_order_id=run_order_id,
+        worker=worker,
+        lease_generation=lease_generation,
+    )
+    recorded.extend(
+        (item.subject.repository_url, item.subject.sha, one)
+        for item, one in zip(prepared, done, strict=True)
+    )
     return recorded
 
 
