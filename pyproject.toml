@@ -32,7 +32,7 @@ traust = "traust.cli.__main__:main"
 dev = ["ruff>=0.6", "pytest-xdist>=3", "psycopg[binary]>=3.1"]
 
 [tool.uv.sources]
-traust-core = { git = "https://github.com/traust-security/traust-core.git", rev = "114c20a7dc397cd2fa04a146f39bf08bffb10d81" }
+traust-core = { git = "https://github.com/traust-security/traust-core.git", rev = "8b22ba830e44cc146687abe7194a07303b6b26e2" }
 
 # Multi-skill CLIs live under src/traust/; harnessing/<skill>/ for single-skill
 # scripts. Install for deps + importable path helpers.

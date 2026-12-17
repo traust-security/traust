@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -290,7 +292,8 @@ def add_rate_cvss_args(ap) -> None:
     ap.add_argument(
         "--check",
         action="store_true",
-        help="Report scores and severities that disagree with their vectors; write nothing",
+        help="Report scores and severities that disagree with their vectors, and a missing or "
+        "different harness_version stamp; write nothing",
     )
 
 
@@ -304,12 +307,64 @@ def _cvss_of(vector: str) -> tuple[float, str] | None:
     return float(score), band.value
 
 
+def runtime_harness_version() -> str:
+    """The runtime's harness version: the installed traust package's version (the runtime's
+    VERSION), plus the payload checkout's short commit when HARNESS_ROOT is a Git checkout
+    (`0.1.0-abc1234`; a runtime image without a checkout stamps `0.1.0`). A checkout whose
+    commit can't be read raises ValidationError."""
+    from importlib.metadata import version
+
+    from traust import paths
+
+    stamped = version("traust")
+    if (paths.HARNESS_ROOT / ".git").exists():
+        try:
+            sha = subprocess.run(
+                ["git", "-C", str(paths.HARNESS_ROOT), "rev-parse", "--short=7", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+        except OSError as exc:
+            raise ValidationError(
+                f"cannot stamp harness_version: git can't read the payload checkout: {exc}"
+            ) from exc
+        if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+            raise ValidationError(
+                "cannot stamp harness_version: no commit for the payload checkout at "
+                f"{paths.HARNESS_ROOT}"
+            )
+        stamped = f"{stamped}-{sha}"
+    return stamped
+
+
+def _stamp_harness_version(document: dict) -> str | None:
+    """Set metadata.additional.harness_version to the runtime's; the change, or None when the
+    report already carries it. Core's version-gated report checks read this stamp. Raises
+    ValidationError when the report has no object to stamp or the version can't be read."""
+    metadata = document.get("metadata")
+    if not isinstance(metadata, dict):
+        raise ValidationError("metadata is not an object, so harness_version can't be stamped")
+    additional = metadata.get("additional", {})
+    if not isinstance(additional, dict):
+        raise ValidationError(
+            "metadata.additional is not an object, so harness_version can't be stamped"
+        )
+    stamped, before = runtime_harness_version(), additional.get("harness_version")
+    if before == stamped:
+        return None
+    metadata["additional"] = {**additional, "harness_version": stamped}
+    return f"metadata.additional.harness_version: {before!r} -> {stamped!r}"
+
+
 def call_rate_cvss(args) -> int:
-    """Fill each finding's cvss.score and severity from its cvss.vector.
+    """Fill each finding's cvss.score and severity from its cvss.vector, and stamp the report's
+    metadata.additional.harness_version from the runtime.
 
     The author writes the vector's metrics; the score and the band are the
     calculator's (traust-core's cvss library wrapper), never the author's.
-    Findings without a cvss.vector are left alone.
+    Findings without a cvss.vector are left alone. The harness version is the
+    runtime's (`runtime_harness_version`), never typed by the author.
     """
     if args.vector:
         rated = _cvss_of(args.vector)
@@ -350,6 +405,14 @@ def call_rate_cvss(args) -> int:
                 f"{fid}: {cvss.get('score')}/{finding.get('severity')} -> {score}/{band}"
             )
             cvss["score"], finding["severity"] = score, band
+    rated = bool(changed)
+    try:
+        stamp = _stamp_harness_version(document)
+    except ValidationError as exc:
+        stamp = None
+        failed.append(str(exc))
+    if stamp:
+        changed.append(stamp)
     for line in failed:
         print(f"rate-cvss: {line}", file=sys.stderr)
     if args.check:
@@ -357,10 +420,12 @@ def call_rate_cvss(args) -> int:
             print(f"rate-cvss: {line}")
         return 1 if (changed or failed) else 0
     if changed and not failed:
-        _recount_severities(document)
+        if rated:
+            _recount_severities(document)
         args.report.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     print(
-        f"rate-cvss: {len(changed)} finding(s) updated, {len(failed)} error(s)"
+        f"rate-cvss: {len(changed) - bool(stamp)} finding(s) updated, {len(failed)} error(s)"
+        + (f"; {stamp}" if stamp else "")
         + (" -- nothing written" if failed else "")
     )
     return 1 if failed else 0
@@ -392,7 +457,8 @@ def _recount_severities(document: dict) -> None:
 RATE_CVSS = OpSpec(
     add_args=add_rate_cvss_args,
     call=call_rate_cvss,
-    help="Fill findings' CVSS scores and severities from their vectors with the CVSS calculator",
+    help="Fill findings' CVSS scores and severities from their vectors with the CVSS calculator, "
+    "and stamp metadata.additional.harness_version from the runtime",
 )
 
 
