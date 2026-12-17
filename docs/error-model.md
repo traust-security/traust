@@ -55,13 +55,16 @@ is silent and terminal.** Every control below follows from it.
   (`traust findings review-cases` / `confirm` or `apply`), with **raw probe output
   on the full evidence card** so the signer sees what "refuted" actually meant.
 - **The bounded exception (auto-accept tier):** triage may set
-  `false_positive` without countersign only for claims of severity
-  **low/informational** that clear the corroboration, citation-lint and
-  confidence bar defined in [disposition-ledger.md §6](disposition-ledger.md),
-  and a salted 1-in-10 sample of those auto-accepts is routed back into
-  the human queue as an audit valve (fails closed to queueing everything
-  when the salt is unset). The blast radius of a wrong dismissal at that
-  tier is bounded by the severity cap.
+  `false_positive` without countersign only for claims that clear the
+  repository's countersign policy (by default severity **low/informational**
+  plus the corroboration, citation-lint and confidence bar defined in
+  [disposition-ledger.md §6](disposition-ledger.md)), and a salted sample of
+  those auto-accepts (1 in 10 by default) is routed back into the human queue
+  as an audit valve (fails closed to queueing everything when the salt is
+  unset). The blast radius of a wrong dismissal at that tier is bounded by the
+  policy's severity cap. Refutations from validation runs can also auto-accept
+  via `validation_refutation.auto_accept` (default off; `false_positive` only),
+  under the same audit sample.
 - **Two-person rule over execution proof:** once a finding carries a
   class-1 execution confirmation, re-asserting false positive requires
   **two distinct identity-verified humans** post-dating the proof. A
@@ -111,7 +114,7 @@ such.
 |---|---|---|
 | Audit / scan | Deterministic pre-scan anchors (an opengrep pack calibrated on the deployment's own ledger, checkov, pqc-scan) pin claims to `file:line` before any model judgment; citation gate rejects unverifiable claims; the Precision Gate, carried by **all four scanning skills** (secure-code-audit, vuln-scan, secure-container-audit, secure-rpm-audit) — downgrade-not-drop rules calibrated on adversarially-refuted crit/highs (dependency reachability, vendor applicability, manifest-only lint) applied before any finding is filed, each report recording the pass in `metadata.additional.precision_gates` (a crit/high-bearing report with no block is an incomplete run, so a silently-skipped gate is itself detectable) | Recall benchmark + per-language recall cut; CVE-replay false-negative monitor (known-vulnerable commits must be re-found); coverage-first review prompts (report everything, filter downstream); dual-pass union-merge + threat-model coverage diff — two independent audit passes merged by union, every threat-model surface must end with a finding or an explicit negative result |
 | Triage | N independent adversarial verifiers per finding; exclusion-rule taxonomy with per-rule precision tracking; severity-bounded auto-accept only; shared-component FP-precedent annotations from the tiered cache route settled human-countersigned refutations to a reduced vote tier — context with provenance, never a verdict | `undetermined` routes to `needs_review`, never silently dropped; duplicate collapse preserves occurrence counts |
-| Live validation | Machine `refuted` pends for countersign; soundness gate quarantines unsound probes; probe transcripts are evidence, not verdicts | Attack plans include replay + chained + **novel** probes, not just confirmation of known findings |
+| Live validation | Machine `refuted` pends for countersign unless `validation_refutation.auto_accept` is on; soundness gate quarantines unsound probes; probe transcripts are evidence, not verdicts | Attack plans include replay + chained + **novel** probes, not just confirmation of known findings |
 | Fuzzing | (Fuzz cannot refute — structurally no FP path) | Refuted register feeds fuzz **targeting**: every human-signed FP is a falsifiable claim, and a later crasher overrides it loudly (`fp_overridden`, attributed) |
 | Disposition | Countersign (identity-verified against the deployment's directory); two-person rule over execution proof; machine actors can never carry severity overrides | Un-countersigned refutations stay **open** in every consumer (findings-db `v_open`, census denominators, dashboards) — pending ≠ dismissed |
 | Remediation | `/verify-remediation` re-audits each finding against the patched code with the original evidence standards | Verification sweeps re-open regressions (REG events) rather than trusting fix claims |
@@ -210,6 +213,6 @@ Two boundary rules keep the loop honest:
 | `confirmed` + class-1 evidence | Exploitability was *demonstrated* (artifact exists), not opined |
 | `confirmed` (triage) | N adversarial verifiers agreed with cited evidence; no execution proof yet |
 | `false_positive` (human-signed) | An identity-verified reviewer examined the raw evidence and signed the dismissal — and it remains falsifiable: a later crasher reopens it loudly |
-| `false_positive` (auto-accept) | Low/informational only; zero TP/hardening votes + at least two concurring FP votes (`is_auto_accept`); salted-hash audit-sampled, fail-closed without the salt |
+| `false_positive` (auto-accept) | Meets the repository's countersign policy (default: low/informational only; zero TP/hardening votes + at least two concurring FP votes); salted-hash audit-sampled, fail-closed without the salt |
 | `refuted — awaiting human sign-off` | A machine probe claims non-exploitability; **the finding still counts as open everywhere** until a human signs |
 | `needs_review` / `unsound_refutation` | A probe claimed "refuted" but its own transcript shows it never tested the claim; quarantined, never an FP |

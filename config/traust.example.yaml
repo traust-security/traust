@@ -29,6 +29,34 @@
 
 # review:
 #   valve_salt_env: TRAUST_VALVE_SALT  # export to every process sharing this config
+#   countersign:                       # when a machine false positive stands without a person
+#     default:                         # unset conditions keep core's shipped defaults
+#       false_positive:
+#         auto_accept:                 # or `false`: every machine false positive waits for a person
+#           min_votes: 2
+#           min_confidence: 8
+#           claimed_severities: [low, informational]
+#           require_clean_citations: true
+#           allow_dissent: false
+#       audit_one_in: 10               # 1 sends every auto-accepted refutation to a person
+#       validation_refutation:
+#         auto_accept: false           # true: a validation run's false positive also auto-accepts
+#     products:                        # registered product UUID -> conditions it changes
+#       00000000-0000-4000-8000-000000000001:
+#         false_positive: {auto_accept: false}
+#     repositories:                    # registered repository UUID; may only tighten
+#       00000000-0000-4000-8000-000000000002:
+#         audit_one_in: 1
+#   # Products are floors. A product's value for a condition is its own setting, else `default`,
+#   # else the shipped default; a repository gets the strictest value across its products (or
+#   # `default` when it is in none), and its own policy may only tighten that. Strictest:
+#   # `auto_accept: false` beats any bar; the highest min_votes, min_confidence and the lowest
+#   # audit_one_in; the intersection of claimed_severities; require_clean_citations if any
+#   # level requires it; allow_dissent only if every level allows it. Preflight reports unknown
+#   # UUIDs and repository values looser than their floor. Requires traust-core#642.
+#   # Refutations from validation runs can also auto-accept via validation_refutation.auto_accept
+#   # (default off; false_positive only), subject to the same audit_one_in sample.
+#   # A machine not_affected always waits for a person.
 
 # ledger:                       # required for order-bound decision writers
 #   # Generate your own cosign key pair (there is no placeholder key):
