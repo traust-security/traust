@@ -11,3 +11,5 @@ cadence, credentials for autonomous runs, and the standing dashboard/drift jobs.
 This stub exists so external links to the old path keep working. For the index of
 every router in the harness — work, findings, cost, model, owner, defect — see
 [routers.md](routers.md).
+
+<!-- no-op: re-trigger the on-push builds; no content change. -->
