@@ -695,7 +695,7 @@ After writing the JSON report, **you must validate it** before considering the r
 **Step 1 — Run the validator:**
 
 ```bash
-python3 -m traust.cli reporting rate-cvss <path-to-report.json>   # the CVSS calculator fills cvss.score and severity
+python3 -m traust.cli reporting rate-cvss <path-to-report.json>   # the CVSS calculator fills cvss.score and severity; stamps metadata.additional.harness_version from the runtime
 python3 -m traust.cli reporting validate <path-to-report.json>
 ```
 
