@@ -205,11 +205,13 @@ def test_an_eliminating_row_keeps_a_repository_that_holds_an_open_advisory_findi
     rc, text = run(impact.export, home, LODASH.identifier)
     assert rc == 0
     exported = json.loads(text)
-    for row in exported["repos"]:  # every row eliminates; only AFFECTED holds a filed finding
+    for row in exported["repos"]:  # every row eliminates; the in-range pins hold filed findings
         row["classification"] = "version_not_in_range"
     target = tmp_path / "all-eliminating.json"
     target.write_text(json.dumps(exported))
-    assert repositories(sweep(home, "--impact-filter", str(target))) == {AFFECTED}
+    # AFFECTED's finding is confirmed, LIKELY's unverified (CVSS D8: an unsettled verdict files
+    # too); both stay in verification scope, SAFE (out of range, nothing filed) stays out
+    assert repositories(sweep(home, "--impact-filter", str(target))) == {AFFECTED, LIKELY}
     assert repositories(sweep(home, "--impact-filter", str(target), "--repo-url", SAFE)) == set()
     # AFFECTED is kept for the open finding Core files for its affected row, not by accident
     services = impact._core(home).services()

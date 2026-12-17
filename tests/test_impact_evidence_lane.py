@@ -171,25 +171,26 @@ def test_one_pass_calls_evidence_due_once_with_every_tracked_commit(
 
 
 class Recorder:
-    """Every record call, numbered; the `conflict_on`-th raises the lease loss."""
+    """Every record_scope call (one scope: a commit's prepared packages of one advisory),
+    numbered; the `conflict_on`-th raises the lease loss and lands nothing."""
 
     def __init__(self, conflict_on: int | None = None) -> None:
         self.conflict_on, self.calls = conflict_on, []
 
     def __call__(  # type: ignore[no-untyped-def]
-        self, ref_id, doc, source, *, run_order_id=None, worker=None, lease_generation=None
-    ) -> object:
+        self, ref_id, prepared, docs, *, run_order_id=None, worker=None, lease_generation=None
+    ) -> list[object]:
         self.calls.append((ref_id, run_order_id, worker, lease_generation))
         if self.conflict_on == len(self.calls):
             raise ConflictError("stale lease generation")
-        return object()
+        return [object() for _ in prepared]
 
 
 def recording_services(recorder: Recorder, prepared: int = 1) -> Services:
     """The lease tests' shared pass stub: decided prepared packages, no clone, record captured."""
     services = Services()
     services.exposure.prepare = lambda advisory_id, ref_id, *a, **k: [Prepared()] * prepared
-    services.exposure.record = recorder
+    services.exposure.record_scope = recorder
     return services
 
 
@@ -211,18 +212,19 @@ def test_a_stale_lease_ends_the_run_without_recording_more() -> None:
     assert [ref for ref, *_ in recorder.calls] == [DUE]
 
 
-def test_a_lease_lost_mid_commit_names_the_records_before_it() -> None:
+def test_a_lease_lost_on_a_later_scope_names_the_scopes_recorded_before_it() -> None:
     recorder = Recorder(conflict_on=2)
     result = materialize(
         recording_services(recorder, prepared=2), run_id=str(ORDER), worker="w", lease_generation=1
     )
-    # the commit's first prepared package recorded fine before its sibling lost the lease
+    # the first advisory's scope landed whole (both packages); the second lost the lease and
+    # landed nothing: a scope is recorded whole or not at all
     assert (result.outcome, result.reason, result.written) == (
         Outcome.FAILED,
         OrderReason.RUNNER_CRASHED,
-        (f"GHSA-aaaa@{'a' * 40}",),
+        (f"GHSA-aaaa@{'a' * 40}",) * 2,
     )
-    assert len(recorder.calls) == 2  # the loss ended the pass: the next advisory never started
+    assert len(recorder.calls) == 2  # the loss ended the pass: nothing after it started
 
 
 def test_an_unknown_order_ends_the_run_refused_not_crashed(
@@ -241,7 +243,7 @@ def test_the_pinned_core_carries_the_lease_bound_exposure_doors() -> None:
     due = inspect.signature(ExposureService.evidence_due).parameters
     assert "repository_ref_ids" in due
     assert due["run_order_id"].kind is inspect.Parameter.KEYWORD_ONLY
-    record = inspect.signature(ExposureService.record).parameters
+    record = inspect.signature(ExposureService.record_scope).parameters
     assert all(
         record[name].kind is inspect.Parameter.KEYWORD_ONLY
         for name in ("run_order_id", "worker", "lease_generation")

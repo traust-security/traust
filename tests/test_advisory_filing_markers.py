@@ -243,7 +243,7 @@ def test_the_real_adjudicator_files_an_unsettled_out_of_range_match_with_its_gap
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Qodo traust#501: the gap must come from the adjudicator itself, not a prepared model.
-    # An npm-and-Go advisory whose Go side has no coverage rule: the out-of-range npm pin's
+    # An npm-and-Maven advisory whose Maven side has no coverage rule: the out-of-range npm pin's
     # row can't eliminate the match, so it is filed with the row and the gap.
     from traust_core.v1.models.dependencies import AffectedPackage, AffectedSpan, Version
     from traust_core.v1.models.vocabulary import Ecosystem
@@ -257,8 +257,8 @@ def test_the_real_adjudicator_files_an_unsettled_out_of_range_match_with_its_gap
             "affected": (
                 LODASH.affected[0],
                 AffectedPackage(
-                    ecosystem=Ecosystem.GO,
-                    name="example.org/other/module",
+                    ecosystem=Ecosystem.MAVEN,  # no coverage rule (Go's go.mod has one)
+                    name="org.example:other-module",
                     spans=(AffectedSpan(introduced=Version("0"), fixed=Version("1.2.3")),),
                 ),
             )
