@@ -29,6 +29,25 @@
 
 # review:
 #   valve_salt_env: TRAUST_VALVE_SALT  # export to every process sharing this config
+#   countersign:                       # when a machine false positive stands without a person
+#     default:                         # unset conditions keep core's shipped defaults
+#       false_positive:
+#         auto_accept:                 # or `false`: every machine false positive waits for a person
+#           min_votes: 2
+#           min_confidence: 8
+#           claimed_severities: [low, informational]
+#           require_clean_citations: true
+#           allow_dissent: false
+#       audit_one_in: 10               # 1 sends every auto-accepted refutation to a person
+#     products:                        # registered product UUID -> conditions it changes
+#       00000000-0000-4000-8000-000000000001:
+#         false_positive: {auto_accept: false}
+#     repositories:                    # registered repository UUID; wins over its products
+#       00000000-0000-4000-8000-000000000002:
+#         audit_one_in: 1
+#   # A repository resolves each condition from its own policy, else the strictest value among
+#   # its products, else `default`, else the shipped defaults. A machine not_affected always
+#   # waits for a person.
 
 # ledger:                       # required for order-bound decision writers
 #   # Generate your own cosign key pair (there is no placeholder key):

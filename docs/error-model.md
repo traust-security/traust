@@ -55,13 +55,14 @@ is silent and terminal.** Every control below follows from it.
   (`traust findings review-cases` / `confirm` or `apply`), with **raw probe output
   on the full evidence card** so the signer sees what "refuted" actually meant.
 - **The bounded exception (auto-accept tier):** triage may set
-  `false_positive` without countersign only for claims of severity
-  **low/informational** that clear the corroboration, citation-lint and
-  confidence bar defined in [disposition-ledger.md §6](disposition-ledger.md),
-  and a salted 1-in-10 sample of those auto-accepts is routed back into
-  the human queue as an audit valve (fails closed to queueing everything
-  when the salt is unset). The blast radius of a wrong dismissal at that
-  tier is bounded by the severity cap.
+  `false_positive` without countersign only for claims that clear the
+  repository's countersign policy (by default severity **low/informational**
+  plus the corroboration, citation-lint and confidence bar defined in
+  [disposition-ledger.md §6](disposition-ledger.md)), and a salted sample of
+  those auto-accepts (1 in 10 by default) is routed back into the human queue
+  as an audit valve (fails closed to queueing everything when the salt is
+  unset). The blast radius of a wrong dismissal at that tier is bounded by the
+  policy's severity cap.
 - **Two-person rule over execution proof:** once a finding carries a
   class-1 execution confirmation, re-asserting false positive requires
   **two distinct identity-verified humans** post-dating the proof. A
@@ -210,6 +211,6 @@ Two boundary rules keep the loop honest:
 | `confirmed` + class-1 evidence | Exploitability was *demonstrated* (artifact exists), not opined |
 | `confirmed` (triage) | N adversarial verifiers agreed with cited evidence; no execution proof yet |
 | `false_positive` (human-signed) | An identity-verified reviewer examined the raw evidence and signed the dismissal — and it remains falsifiable: a later crasher reopens it loudly |
-| `false_positive` (auto-accept) | Low/informational only; zero TP/hardening votes + at least two concurring FP votes (`is_auto_accept`); salted-hash audit-sampled, fail-closed without the salt |
+| `false_positive` (auto-accept) | Meets the repository's countersign policy (default: low/informational only; zero TP/hardening votes + at least two concurring FP votes); salted-hash audit-sampled, fail-closed without the salt |
 | `refuted — awaiting human sign-off` | A machine probe claims non-exploitability; **the finding still counts as open everywhere** until a human signs |
 | `needs_review` / `unsound_refutation` | A probe claimed "refuted" but its own transcript shows it never tested the claim; quarantined, never an FP |

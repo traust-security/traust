@@ -105,7 +105,8 @@ Rules core enforces (you'll see them as refusals or in `status`):
 - **A false positive needs a verified human.** A machine never states a
   verdict directly; machine verdicts arrive as reports through their skills.
   Auto-accepted triage false positives stand without a countersign, with a
-  salted 1-in-10 sample queued for audit.
+  salted sample queued for audit (1 in 10 by default; adopters set the bar and
+  the rate per product and repository in `review.countersign`).
 - **Explicit evidence precedence, not identity.** Only the supplied E0–E3 grade
   establishes strength; an omitted grade stays unknown, including for humans.
   The strongest explicit evidence wins, with recency breaking ties within a

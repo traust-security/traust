@@ -342,7 +342,12 @@ six stacked controls:
    the agent that authors the findings. **Fail-closed:** with no salt set,
    every auto-accepted FP queues for human audit; operators must
    provision the salt (outside any agent-visible environment) to keep
-   the tier at 10% sampling.
+   the tier at 10% sampling. These are the shipped defaults: adopters
+   change the bar (votes, confidence, claimed severities, citation lint,
+   dissent, or no auto-accept at all) and the sample rate per product and
+   per repository in `review.countersign` (traust.yaml). A repository's
+   own policy wins, then the strictest value among its products, then the
+   deployment `default`. A machine `not_affected` has no auto-accept tier.
 4. **The refuted register.** Machine-refuted FPs are exported to
    `*-refuted-register.json` at triage-emission time
    (`emit_triage_ledger_events.py`; validation runs merge-append via
