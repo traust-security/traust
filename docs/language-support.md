@@ -27,18 +27,21 @@ traust-core (`providers/impact.py`), the fuzz templates under
 | Agentic audit / triage / threat model | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Opengrep rule pack (`harness-*`, harness-authored) | ✅ | ✅ | — | ✅ | ✅ (TypeScript) | — | ✅ (bash) | ✅ (YAML) |
 | Dependency manifests (`/impact-analysis`, portfolio-graph L1, deps lane, osv) | `go.mod`/`go.sum` | `pom.xml`, Gradle | — (no lockfile ecosystem; header-include grep + SBOM) | requirements, Pipfile, poetry, pyproject | package-lock, yarn | `Cargo.lock`/`Cargo.toml` | — | — |
-| CVE reachability tier | govulncheck — **sound in both directions** | symbol-usage scan (manifest + source grep); **no call-graph tier** | Joern c2cpg call-site tier (**promotion-only**) + ELF `DT_NEEDED`/string scans of shipped binaries | symbol-usage scan | symbol-usage scan | symbol-usage scan | — | — |
+| CVE reachability tier | govulncheck — symbol reachability (a negative is `not_observed`, never an elimination) | symbol-usage scan (manifest + source grep); **no call-graph tier** | `#include` + symbol-usage scan (rpm/deb/apk); the Joern c2cpg call-site adapter (`traust adapters joern --language c`) is standalone, **not an impact tier** | symbol-usage scan | symbol-usage scan | symbol-usage scan | — | — |
 | Fuzzing (`make fuzz-<id>`) | native `go test -fuzz` (default lane) | jazzer (pinned release) | — | atheris | Jazzer.js | cargo-fuzz (nightly) | — | — |
 | Symbol index (triage / diff-scan callers) | built-in + ctags | ctags | ctags | built-in + ctags | built-in + ctags | ctags | built-in (sh) | — |
 | Portfolio-graph L4 symbols (tree-sitter) | ✅ | — | — | ✅ | ✅ (ts/tsx/js) | — | — | — |
 | Crypto / PQC census (`/pqc-readiness` capability notes) | ✅ Go stdlib | ✅ JDK | ✅ OpenSSL, BoringSSL, AWS-LC, GnuTLS, NSS | ✅ | ✅ Node | ✅ rustls, native-tls | — | RHEL crypto-policies; .NET and Ruby notes also ship |
 | Sanitizer micro-probe (deep-FN technique) | — | — | — | ✅ | — | — | — | — |
-| Route-guard enumerator | ✅ `net/http`, gorilla-mux, chi/echo/gin-style routers | — | — | ✅ Django / DRF, Flask (incl. Flask-RESTful / flask-restx) | — | — | — | — |
+| Route-guard enumerator | ✅ `net/http` ServeMux, gorilla/mux, chi, gin, echo, fiber | ✅ Spring MVC/WebFlux, JAX-RS (Quarkus, RESTEasy, Jersey) | — | ✅ Django / DRF, Flask (incl. Flask-RESTful / flask-restx), FastAPI, aiohttp | ✅ Express (incl. express-promise-router) | ✅ axum, actix-web | — | — |
 | Config/manifest deep tools | — | — | — | — | — | — | — | Kubernetes-hardening catalog, checkov (Terraform/CloudFormation/ARM+Bicep/Kubernetes/Helm/Dockerfile), config-matrix expander (Helm values, compose, Kubernetes env), YAML rule pack |
 
-Web frameworks the route-guard enumerator does not model (Express,
-FastAPI, Spring) are emitted as explicit coverage gaps so the audit's negative
-results can say so rather than imply coverage.
+Web frameworks the route-guard enumerator detects but does not model (Spring
+in Kotlin, Spring functional routes, Micronaut, Connexion) are emitted as
+explicit coverage gaps so the audit's negative results can say so rather than
+imply coverage. Rails and Sinatra routes are also enumerated (Ruby is not a
+matrix column). Route enumeration answers which entry points exist and what
+guards them; it is not dependency reachability.
 
 **Ruby and C#/.NET** are not matrix columns (no rule pack, reachability engine,
 or fuzzer), but their dependency manifests are covered like the columns above:
@@ -67,8 +70,12 @@ root filesystems and source trees.
 
 ## Reading the reachability row honestly
 
-- **Go / govulncheck** is sound in both directions: `symbol_reachable`
-  promotes to `affected`, and `not observed` verdicts can demote.
+- **Go / govulncheck**: `symbol_reachable` promotes to `affected`. A negative
+  (`package_imported_not_observed` / `module_required_not_observed`) is filed
+  as `not_observed`, evidence for triage but never an elimination: reflection,
+  `unsafe`, cgo, `plugin`, `go:linkname`, other GOOS/GOARCH or build tags, and
+  incomplete advisory symbol lists can hide a path (core
+  `services/exposure.py`, "never an elimination (D8a)").
 - **Java has no call-graph reachability tier**, and that is structural: Java
   resolves calls through interfaces, so a static call graph cannot connect an
   application's interface call to the library-internal implementation an
@@ -77,13 +84,14 @@ root filesystems and source trees.
   [reachability.md](reachability.md) records why). Java advisories cap at
   symbol-usage evidence. (The library-side entry-point expansion was retired:
   nothing read its output.)
-- **C/C++ / Joern** is **promotion-only** by design: a found direct call site
-  upgrades evidence (`symbol` tier, `affected` with witness); an absent path
-  proves nothing (function-pointer dispatch hides edges). File and caller
-  function are the authoritative anchors; line numbers are approximate. The
-  tier is verified against direct-call ground truth but has not been measured
-  on a real advisory corpus, because C/C++ vulnerabilities reach the harness
-  through the container-SBOM/grype lane rather than lockfile ecosystems.
+- **C/C++ / Joern** is not an impact tier today: core's impact pipeline runs
+  govulncheck and the source scan only, and the Joern c2cpg adapter
+  (`traust adapters joern --language c`) is a standalone call-site tool whose
+  output no impact classification reads. Its design is **promotion-only**: a
+  found direct call site would upgrade evidence; an absent path proves nothing
+  (function-pointer dispatch hides edges). It is verified against direct-call
+  ground truth but not measured on a real advisory corpus. Wiring it is tracked
+  in the foundry C & C++ gap plan (G6).
 - **Everything else** caps at manifest or symbol-usage evidence — the ceiling
   is `likely_affected`, never auto-`affected`. A pin is never reachability.
 
