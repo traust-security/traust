@@ -128,24 +128,51 @@ def test_suppressed_sarif_intake_requires_explicit_review_override(
 def test_an_advisory_keyed_finding_is_triaged_with_its_identity_unchanged(
     home: Path, tmp_path: Path
 ) -> None:
-    """Decision H: a finding Core keys by its advisory (`exposure-v1`) is prepared with that
-    identity, the skill copies it unchanged, and Core records the verdict on it."""
+    """Decision H: Core files a dependency on a stored advisory as an advisory-keyed finding
+    (`exposure-v1`, its identity derived from the advisory and the package); prepare carries
+    that identity, the skill copies it unchanged, and Core records the verdict on it."""
+    from traust_core.v1.models.common import CodeSpan, RepoPath
+    from traust_core.v1.models.dependencies import Advisory
+    from traust_core.v1.models.findings import ExposureKey, FindingCandidate
+    from traust_core.v1.models.vocabulary import Severity
     from traust_core.v1.repositories.contract import SqlTraustUnitOfWork
 
     assessment = intake(home, tmp_path)
-    rc, out = run(triage.prepare, home, assessment)
-    assert rc == 0, out
-    [item] = json.loads(out)["items"]
     core = load(home)
-    with SqlTraustUnitOfWork(core.database) as uow:  # as Core files a dependency finding
-        stored = uow.findings.get(item["finding"]["id"])
-        uow.findings.update(stored.model_copy(update={"fingerprint_algo": "exposure-v1"}))
+    with SqlTraustUnitOfWork(core.database) as uow:  # the feed's stored advisory
+        advisory = uow.advisories.get_or_add(Advisory(identifier="GHSA-2099-wdgt-0101"))
         uow.commit()
+    services = core.services()
+    repository_id = services.assessment.get(assessment).repository_ref_id
+    repository_id = services.portfolio.inventory.get_ref(repository_id).repository_id
+    filed = services.findings.intake.accept(  # how Core files an audit row on that advisory
+        assessment,
+        [
+            FindingCandidate(
+                label="WIDGET-1",
+                repository_id=repository_id,
+                title="GHSA-2099-wdgt-0101 in example.com/widget",
+                rule="dependency.advisory",
+                cwes=("CWE-1395",),
+                category="supply-chain",
+                locations=(CodeSpan(path=RepoPath("go.mod"), line=3),),
+                reported_severity=Severity.HIGH,
+                exposure=ExposureKey(
+                    advisory_id=advisory.id,
+                    advisory="GHSA-2099-wdgt-0101",
+                    ecosystem="go",
+                    package="example.com/widget",
+                ),
+            )
+        ],
+    )
+    [keyed_id] = filed.findings.values()
     rc, out = run(triage.prepare, home, assessment)
     assert rc == 0, out
-    [item] = json.loads(out)["items"]
+    [item] = [i for i in json.loads(out)["items"] if i["finding"]["id"] == str(keyed_id)]
     finding = item["finding"]
     assert finding["fingerprint_algo"] == "exposure-v1"
+    assert finding["advisory_id"] == str(advisory.id)
     report = {
         "triage_completed": "2026-10-23",
         "triage_context": {
@@ -170,9 +197,7 @@ def test_an_advisory_keyed_finding_is_triaged_with_its_identity_unchanged(
                 "title": finding["title"],
                 "verdict": "true_positive",
                 "severity": "high",
-                "file": "entry.c",
-                "line": 25,
-                "rationale": "reachable from main at entry.c:53",
+                "rationale": "the alert's module is imported by the scanned build",
                 "fingerprint": finding["fingerprint"],
                 "fingerprint_algo": finding["fingerprint_algo"],
             }
