@@ -6,8 +6,11 @@ import argparse
 import sys
 from types import SimpleNamespace
 
+from traust_core.v1.context import Config, Context
+from traust_core.v1.errors import ConfigError
+
 from traust.cli.groups import GROUPS
-from traust.context import add_config_home_arg
+from traust.context import add_config_home_arg, resolve_config_home
 from traust.paths import HarnessPayloadMissing
 
 
@@ -48,6 +51,23 @@ def _call(spec: object, args: argparse.Namespace | SimpleNamespace) -> int:
         return 2
 
 
+def _install_logging(rest: list[str]) -> None:
+    """Core's logging for an order run (every pack command passes `--run-id`), as traust.yaml
+    configures it (JSON to stderr and the log file): an operation the engine runs as a child
+    process logs what core decides - impact.analyze, impact.record, impact.due - instead of
+    dropping every record. Interactive commands stay quiet. A config that can't be read is
+    left to the operation itself to report."""
+    pre = argparse.ArgumentParser(add_help=False)
+    add_config_home_arg(pre)
+    known, _ = pre.parse_known_args(rest)
+    try:
+        Context(Config.from_home(resolve_config_home(known.config_home))).configure_logging(
+            "traust"
+        )
+    except (ConfigError, OSError):
+        return
+
+
 def main(argv: list[str] | None = None) -> int:
     group, op, rest = _split(argv)
 
@@ -67,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     spec = group_ops[op]
+    if any(a == "--run-id" or a.startswith("--run-id=") for a in rest):
+        _install_logging(rest)  # an order the engine runs: core's decisions are logged
 
     if getattr(spec, "passthrough_argv", False):
         pre = argparse.ArgumentParser(
