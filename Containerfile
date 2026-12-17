@@ -4,6 +4,10 @@
 # build FROM scratch: no base image, no shell, no package surface to patch,
 # and no digest to keep refreshing. The image contains only the COPY'd
 # harness payload under /harness.
+#
+# Konflux rebuilds this only when the COPY'd inputs change: the path filter in
+# .tekton/traust-push.yaml (and its pull-request counterpart) mirrors the COPY set
+# below. A new COPY path must be added there.
 FROM scratch AS harness
 
 # Harness semver, fed from version.args (generated from the pyproject
