@@ -9,12 +9,18 @@
 # digest and pin-set hash here):
 #   ./scripts/build-toolchain-image.sh
 #
-# Rebuilt on every merge, regardless of whether the pinned tools changed.
+# Rebuilt when its inputs change — the COPY set below plus the build machinery — or
+# when the tools base advances: every tools rebuild nudges this component (mintmaker
+# opens a PR bumping TOOLS_IMAGE in this file), and that bump triggers this build
+# through the path filter in .tekton/traust-runtime-push.yaml, which mirrors the COPY
+# set below and also includes .containerignore because it changes the Buildah context.
+# A new COPY path must be added there.
 
 # Konflux builds pass the tools image by tag (bumped to a digest by mintmaker's
-# pinDigests once merged — the traust-tools component nudges this component on every
-# tools rebuild). Local builds always override via scripts/build-toolchain-image.sh,
-# which passes the exact digest of the tools image it just produced.
+# pinDigests once merged — the traust-tools component's path filter limits its rebuilds
+# to real tools-input changes: pin advances, not every merge). Local builds always
+# override via scripts/build-toolchain-image.sh, which passes the exact digest of the
+# tools image it just produced.
 ARG TOOLS_IMAGE=quay.io/redhat-services-prod/source-code-intelligence-tenant/traust/traust-tools:latest@sha256:c394e8817cddcdfd0bbf37cc5761e5425db667e0fe2fd676e7c59b8458ee38dc
 ARG TOOLCHAIN_HASH=unknown
 ARG VCS_REF=unknown

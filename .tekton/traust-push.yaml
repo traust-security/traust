@@ -7,7 +7,32 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "false"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "main"
+    # Rebuild the data-only traust image only when its inputs change (Konflux
+    # "preventing redundant rebuilds" pattern) — exactly what Containerfile COPYs plus
+    # its build machinery and .containerignore (which changes the Buildah context):
+    #   - Containerfile: the recipe
+    #   - version.args: checked-in Konflux build-args file carrying the VERSION label
+    #   - pyproject.toml / requirements.txt / LICENSE / NOTICE / LICENSES/: metadata
+    #     COPY'd into the image
+    #   - harnessing/ / packs/ / config/ / docs/ / bin/: the harness payload
+    # No uv.lock, src/, or pin scripts: this image COPYs none of them. A new COPY path
+    # must be added here. Deliberately NOT the pipeline file itself — see the note in
+    # .tekton/traust-tools-push.yaml.
+    pipelinesascode.tekton.dev/on-cel-expression: |-
+      event == "push" && target_branch == "main"
+      && ( "Containerfile".pathChanged()
+      || "version.args".pathChanged()
+      || "pyproject.toml".pathChanged()
+      || "requirements.txt".pathChanged()
+      || "LICENSE".pathChanged()
+      || "NOTICE".pathChanged()
+      || "LICENSES/**".pathChanged()
+      || "harnessing/**".pathChanged()
+      || "packs/**".pathChanged()
+      || "config/**".pathChanged()
+      || "docs/**".pathChanged()
+      || "bin/**".pathChanged()
+      || ".containerignore".pathChanged() )
   labels:
     appstudio.openshift.io/application: traust
     appstudio.openshift.io/component: traust
