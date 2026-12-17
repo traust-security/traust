@@ -125,6 +125,67 @@ def test_suppressed_sarif_intake_requires_explicit_review_override(
     assert paths == ({"entry.c", "suppressed.c"} if include_suppressed else {"entry.c"})
 
 
+def test_an_advisory_keyed_finding_is_triaged_with_its_identity_unchanged(
+    home: Path, tmp_path: Path
+) -> None:
+    """Decision H: a finding Core keys by its advisory (`exposure-v1`) is prepared with that
+    identity, the skill copies it unchanged, and Core records the verdict on it."""
+    from traust_core.v1.repositories.contract import SqlTraustUnitOfWork
+
+    assessment = intake(home, tmp_path)
+    rc, out = run(triage.prepare, home, assessment)
+    assert rc == 0, out
+    [item] = json.loads(out)["items"]
+    core = load(home)
+    with SqlTraustUnitOfWork(core.database) as uow:  # as Core files a dependency finding
+        stored = uow.findings.get(item["finding"]["id"])
+        uow.findings.update(stored.model_copy(update={"fingerprint_algo": "exposure-v1"}))
+        uow.commit()
+    rc, out = run(triage.prepare, home, assessment)
+    assert rc == 0, out
+    [item] = json.loads(out)["items"]
+    finding = item["finding"]
+    assert finding["fingerprint_algo"] == "exposure-v1"
+    report = {
+        "triage_completed": "2026-10-23",
+        "triage_context": {
+            "mode": "auto",
+            "environment": "Multi-tenant platform",
+            "votes_per_finding": 3,
+            "repo": str(CANARY),
+            "harness_version": "0.34.2-abc1234",
+        },
+        "summary": {
+            "input_count": 1,
+            "true_positives": 1,
+            "hardening": 0,
+            "false_positives": 0,
+            "undetermined": 0,
+            "duplicates": 0,
+            "by_severity": {"critical": 0, "high": 1, "medium": 0, "low": 0, "informational": 0},
+        },
+        "findings": [
+            {
+                "id": "f001",
+                "title": finding["title"],
+                "verdict": "true_positive",
+                "severity": "high",
+                "file": "entry.c",
+                "line": 25,
+                "rationale": "reachable from main at entry.c:53",
+                "fingerprint": finding["fingerprint"],
+                "fingerprint_algo": finding["fingerprint_algo"],
+            }
+        ],
+    }
+    path = tmp_path / "advisory-keyed-triage.json"
+    path.write_text(json.dumps(report))
+    rc, out = run(triage.record, home, assessment, str(path), "--repo", str(CANARY))
+    assert rc == 0, out
+    (native,) = json.loads(out)["records"]
+    assert native["finding_id"] == finding["id"]
+
+
 def test_scanner_output_triaged_and_recorded(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
