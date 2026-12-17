@@ -439,6 +439,14 @@ def test_a_recorded_undetermined_filing_prepares_with_its_gap(tmp_path: Path) ->
     second.pop("fingerprint", None)
     first.pop("fingerprint", None)
     body["findings"] = [first, second, *body["findings"][1:]]
+    # Core's container checks: the profile, a digest-pinned image, counts that cover every row.
+    body["metadata"]["audit_profile"] = "container"
+    body["metadata"]["repository"] = "quay.io/example/widget-operator@sha256:" + "d" * 64
+    high = [f["id"] for f in body["findings"] if f["severity"] == "high"]
+    for entry in body["findings_summary"]:
+        if entry["severity"] == "high":
+            entry.update(count=len(high), finding_ids=high)
+    body["executive_summary"]["severity_counts"]["high"] = len(high)
     path = tmp_path / "report.json"
     path.write_text(json.dumps(body))
     rc, out = record(

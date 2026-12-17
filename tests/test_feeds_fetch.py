@@ -83,6 +83,12 @@ DOCUMENT_HOSTS = {
     "https://services.nvd.nist.gov/": b'{"vulnerabilities": []}',
     "https://api.osv.dev/v1/vulns/": b'{"id": "GHSA-jfh8-c2jp-5v3q"}',
     "https://access.redhat.com/hydra/rest/securitydata/cve/": b'{"name": "CVE-2021-44228"}',
+    # Core fetches a linked CVE's Red Hat CSAF VEX document too (core#627), under the vex feed's
+    # own prefix: matched first, so the feed's changes.csv is never read as a document.
+    "https://access.redhat.com/security/data/csaf/v2/vex/2021/": (
+        b'{"document": {"category": "csaf_vex", "publisher": {"name": "Red Hat Product '
+        b'Security", "namespace": "https://www.redhat.com"}}, "vulnerabilities": []}'
+    ),
 }
 
 
@@ -244,6 +250,7 @@ def test_a_full_run_also_keeps_every_linked_advisorys_documents(
     assert stored(home, "nvd", cve) == DOCUMENT_HOSTS["https://services.nvd.nist.gov/"]
     assert stored(home, "ghsa", ghsa) == DOCUMENT_HOSTS["https://api.osv.dev/v1/vulns/"]
     assert stored(home, "rh-cve", cve) is not None
+    assert stored(home, "vex", cve) is not None
     assert stored(home, "nvd", ghsa) is None  # the canonical GHSA id never reaches a CVE source
 
 
