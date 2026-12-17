@@ -23,7 +23,7 @@
 # plain `go install` can't express. Red Hat's hi/go (Enterprise Contract: only RH-registry
 # bases), digest-pinned so this stage doesn't float independently of the rest of the image.
 #
-# hi/go:1.26.9-builder (Project Hummingbird), resolved 2026-10-27 — newer than the manifest's
+# hi/go:1.26.12-builder (Project Hummingbird) — newer than the manifest's
 # installed-Go pin (currently 1.24.0) on purpose: govulncheck's go.mod requires go >= 1.25.0 to
 # BUILD, independent of what Go version the image installs for SCANNING target repos below.
 # Two things pin this to the builder variant of the 1.26 stream specifically:
@@ -31,10 +31,10 @@
 #     found` when verifying the build); the `-builder` variant carries git/curl/grep.
 #   - hi/go:1.27.3's stdlib net/http2 package is incompatible with skopeo v1.23.0's resolved
 #     grpc v1.80.0 (`undefined: http2.TrailerPrefix`), a real build failure reproduced locally;
-#     1.26.9-builder builds both govulncheck and skopeo cleanly.
+#     1.26.12-builder builds both govulncheck and skopeo cleanly.
 # Bump this digest (staying on a stream both tools build under, and a -builder variant) when a
 # future pin needs it.
-FROM registry.access.redhat.com/hi/go:1.26.10-builder@sha256:8534a929a08031ad051058a3573ebd9f2e7c187314e406dc2815070c64c445a2 AS go-builder
+FROM registry.access.redhat.com/hi/go:1.26.12-builder@sha256:cfcd6b3538dd29fc171656de386a6f53ff840534b0a293b155f5fda1df131aba AS go-builder
 USER 0
 RUN mkdir -p /out
 ARG SKOPEO_VERSION
