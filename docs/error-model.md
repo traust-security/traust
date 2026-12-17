@@ -62,7 +62,9 @@ is silent and terminal.** Every control below follows from it.
   those auto-accepts (1 in 10 by default) is routed back into the human queue
   as an audit valve (fails closed to queueing everything when the salt is
   unset). The blast radius of a wrong dismissal at that tier is bounded by the
-  policy's severity cap.
+  policy's severity cap. Refutations from validation runs can also auto-accept
+  via `validation_refutation.auto_accept` (default off; `false_positive` only),
+  under the same audit sample.
 - **Two-person rule over execution proof:** once a finding carries a
   class-1 execution confirmation, re-asserting false positive requires
   **two distinct identity-verified humans** post-dating the proof. A
@@ -112,7 +114,7 @@ such.
 |---|---|---|
 | Audit / scan | Deterministic pre-scan anchors (an opengrep pack calibrated on the deployment's own ledger, checkov, pqc-scan) pin claims to `file:line` before any model judgment; citation gate rejects unverifiable claims; the Precision Gate, carried by **all four scanning skills** (secure-code-audit, vuln-scan, secure-container-audit, secure-rpm-audit) — downgrade-not-drop rules calibrated on adversarially-refuted crit/highs (dependency reachability, vendor applicability, manifest-only lint) applied before any finding is filed, each report recording the pass in `metadata.additional.precision_gates` (a crit/high-bearing report with no block is an incomplete run, so a silently-skipped gate is itself detectable) | Recall benchmark + per-language recall cut; CVE-replay false-negative monitor (known-vulnerable commits must be re-found); coverage-first review prompts (report everything, filter downstream); dual-pass union-merge + threat-model coverage diff — two independent audit passes merged by union, every threat-model surface must end with a finding or an explicit negative result |
 | Triage | N independent adversarial verifiers per finding; exclusion-rule taxonomy with per-rule precision tracking; severity-bounded auto-accept only; shared-component FP-precedent annotations from the tiered cache route settled human-countersigned refutations to a reduced vote tier — context with provenance, never a verdict | `undetermined` routes to `needs_review`, never silently dropped; duplicate collapse preserves occurrence counts |
-| Live validation | Machine `refuted` pends for countersign; soundness gate quarantines unsound probes; probe transcripts are evidence, not verdicts | Attack plans include replay + chained + **novel** probes, not just confirmation of known findings |
+| Live validation | Machine `refuted` pends for countersign unless `validation_refutation.auto_accept` is on; soundness gate quarantines unsound probes; probe transcripts are evidence, not verdicts | Attack plans include replay + chained + **novel** probes, not just confirmation of known findings |
 | Fuzzing | (Fuzz cannot refute — structurally no FP path) | Refuted register feeds fuzz **targeting**: every human-signed FP is a falsifiable claim, and a later crasher overrides it loudly (`fp_overridden`, attributed) |
 | Disposition | Countersign (identity-verified against the deployment's directory); two-person rule over execution proof; machine actors can never carry severity overrides | Un-countersigned refutations stay **open** in every consumer (findings-db `v_open`, census denominators, dashboards) — pending ≠ dismissed |
 | Remediation | `/verify-remediation` re-audits each finding against the patched code with the original evidence standards | Verification sweeps re-open regressions (REG events) rather than trusting fix claims |

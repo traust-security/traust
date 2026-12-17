@@ -354,7 +354,10 @@ six stacked controls:
    intersection of claimed severities, citations required if any level
    requires them and dissent allowed only if every level allows it.
    Preflight reports unknown product or repository UUIDs and any
-   repository value looser than its floor. A machine `not_affected` has no
+   repository value looser than its floor. Refutations from validation
+   runs can also auto-accept via `validation_refutation.auto_accept`
+   (default off; `false_positive` only), still subject to the audit
+   sample; `false` is its strictest value. A machine `not_affected` has no
    auto-accept tier.
 4. **The refuted register.** Machine-refuted FPs are exported to
    `*-refuted-register.json` at triage-emission time
