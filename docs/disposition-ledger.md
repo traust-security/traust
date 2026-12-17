@@ -345,9 +345,17 @@ six stacked controls:
    the tier at 10% sampling. These are the shipped defaults: adopters
    change the bar (votes, confidence, claimed severities, citation lint,
    dissent, or no auto-accept at all) and the sample rate per product and
-   per repository in `review.countersign` (traust.yaml). A repository's
-   own policy wins, then the strictest value among its products, then the
-   deployment `default`. A machine `not_affected` has no auto-accept tier.
+   per repository in `review.countersign` (traust.yaml). Products are
+   floors: a product's value is its own setting, else the deployment
+   `default`; a repository gets the strictest value across its products
+   (or `default` when it is in none), and its own policy may only tighten
+   that. Strictest means `auto_accept: false` over any bar, the higher
+   vote and confidence thresholds, the lower `audit_one_in`, the
+   intersection of claimed severities, citations required if any level
+   requires them and dissent allowed only if every level allows it.
+   Preflight reports unknown product or repository UUIDs and any
+   repository value looser than its floor. A machine `not_affected` has no
+   auto-accept tier.
 4. **The refuted register.** Machine-refuted FPs are exported to
    `*-refuted-register.json` at triage-emission time
    (`emit_triage_ledger_events.py`; validation runs merge-append via
