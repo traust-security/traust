@@ -498,7 +498,9 @@ checkpoint from before this rule) counts as unknown. Copy only from these struct
 fields, never inferred, so Phase 3c's undetermined-filing rule holds for
 prepared input too; `category` = `occurrence.rule`; and **`fingerprint` +
 `fingerprint_algo` copied from `finding`, unchanged, onto the triage
-finding** (6e matches verdicts to recorded findings by them). Keep the
+finding** (6e matches verdicts to recorded findings by them): a path
+identity (`v3`, or an older `v1`/`v2`) or an advisory-keyed one
+(`exposure-v1`) alike, never rewritten to another version. Keep the
 item's `precedents` for 2g.
 
 For (D), keep input order when assigning the existing triage-local `fNNN`
@@ -2352,10 +2354,11 @@ non-weakness `true_positive` → `validity: confirmed` (with its severity
 and known kind, never defaulting omitted kind); TP+weakness →
 `validity: confirmed, kind: weakness` with null severity, NOT
 `validity: hardening`. `false_positive` → a machine false positive,
-auto-accepted only when ≥2 concurring FP votes with no dissent, a clean
-citation lint, confidence ≥ 8 and a low / informational claimed severity
-(a sample of auto-accepted ones goes to a person); everything else awaits
-human countersign. `not_affected` → `validity: not_affected` (a real issue
+auto-accepted only when it meets the repository's countersign policy
+(Core applies it when it records the verdict; by default ≥2 concurring FP votes with
+no dissent, a clean citation lint, confidence ≥ 8 and a low / informational
+claimed severity, with a sample of auto-accepted ones going to a person);
+everything else awaits human countersign. `not_affected` → `validity: not_affected` (a real issue
 that doesn't apply here), with the same bound evidence as a false positive
 but no auto-accept tier: a person always reviews a machine not_affected.
 `undetermined`, and any confirmation marked

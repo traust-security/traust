@@ -125,6 +125,92 @@ def test_suppressed_sarif_intake_requires_explicit_review_override(
     assert paths == ({"entry.c", "suppressed.c"} if include_suppressed else {"entry.c"})
 
 
+def test_an_advisory_keyed_finding_is_triaged_with_its_identity_unchanged(
+    home: Path, tmp_path: Path
+) -> None:
+    """Decision H: Core files a dependency on a stored advisory as an advisory-keyed finding
+    (`exposure-v1`, its identity derived from the advisory and the package); prepare carries
+    that identity, the skill copies it unchanged, and Core records the verdict on it."""
+    from traust_core.v1.models.common import CodeSpan, RepoPath
+    from traust_core.v1.models.dependencies import Advisory
+    from traust_core.v1.models.findings import ExposureKey, FindingCandidate
+    from traust_core.v1.models.vocabulary import Severity
+    from traust_core.v1.repositories.contract import SqlTraustUnitOfWork
+
+    assessment = intake(home, tmp_path)
+    core = load(home)
+    with SqlTraustUnitOfWork(core.database) as uow:  # the feed's stored advisory
+        advisory = uow.advisories.get_or_add(Advisory(identifier="GHSA-2099-wdgt-0101"))
+        uow.commit()
+    services = core.services()
+    repository_id = services.assessment.get(assessment).repository_ref_id
+    repository_id = services.portfolio.inventory.get_ref(repository_id).repository_id
+    filed = services.findings.intake.accept(  # how Core files an audit row on that advisory
+        assessment,
+        [
+            FindingCandidate(
+                label="WIDGET-1",
+                repository_id=repository_id,
+                title="GHSA-2099-wdgt-0101 in example.com/widget",
+                rule="dependency.advisory",
+                cwes=("CWE-1395",),
+                category="supply-chain",
+                locations=(CodeSpan(path=RepoPath("go.mod"), line=3),),
+                reported_severity=Severity.HIGH,
+                exposure=ExposureKey(
+                    advisory_id=advisory.id,
+                    advisory="GHSA-2099-wdgt-0101",
+                    ecosystem="go",
+                    package="example.com/widget",
+                ),
+            )
+        ],
+    )
+    [keyed_id] = filed.findings.values()
+    rc, out = run(triage.prepare, home, assessment)
+    assert rc == 0, out
+    [item] = [i for i in json.loads(out)["items"] if i["finding"]["id"] == str(keyed_id)]
+    finding = item["finding"]
+    assert finding["fingerprint_algo"] == "exposure-v1"
+    assert finding["advisory_id"] == str(advisory.id)
+    report = {
+        "triage_completed": "2026-10-23",
+        "triage_context": {
+            "mode": "auto",
+            "environment": "Multi-tenant platform",
+            "votes_per_finding": 3,
+            "repo": str(CANARY),
+            "harness_version": "0.34.2-abc1234",
+        },
+        "summary": {
+            "input_count": 1,
+            "true_positives": 1,
+            "hardening": 0,
+            "false_positives": 0,
+            "undetermined": 0,
+            "duplicates": 0,
+            "by_severity": {"critical": 0, "high": 1, "medium": 0, "low": 0, "informational": 0},
+        },
+        "findings": [
+            {
+                "id": "f001",
+                "title": finding["title"],
+                "verdict": "true_positive",
+                "severity": "high",
+                "rationale": "the alert's module is imported by the scanned build",
+                "fingerprint": finding["fingerprint"],
+                "fingerprint_algo": finding["fingerprint_algo"],
+            }
+        ],
+    }
+    path = tmp_path / "advisory-keyed-triage.json"
+    path.write_text(json.dumps(report))
+    rc, out = run(triage.record, home, assessment, str(path), "--repo", str(CANARY))
+    assert rc == 0, out
+    (native,) = json.loads(out)["records"]
+    assert native["finding_id"] == finding["id"]
+
+
 def test_scanner_output_triaged_and_recorded(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
