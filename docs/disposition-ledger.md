@@ -353,13 +353,14 @@ six stacked controls:
    vote and confidence thresholds, the lower `audit_one_in`, the
    intersection of claimed severities, citations required if any level
    requires them and dissent allowed only if every level allows it.
-   A repository value looser than its floor never takes effect: core
-   applies the stricter of the two at write time, and preflight reports
-   it, as it reports unknown product or repository UUIDs. Refutations from validation
+   Once that core is pinned, a repository value looser than its floor
+   never takes effect (core applies the stricter of the two when it
+   records the decision), and preflight reports it, as it reports
+   unknown product or repository UUIDs. Refutations from validation
    runs can also auto-accept via `validation_refutation.auto_accept`
    (default off; `false_positive` only), still subject to the audit
    sample; `false` is its strictest value. A machine `not_affected` has no
-   auto-accept tier. **Requires traust-core#642,** which this repository does not pin yet; until it does, the pinned core applies the shipped defaults and refuses a `review.countersign` key. Example:
+   auto-accept tier. **Not yet available:** until traust pins a core with traust-core#642, a traust.yaml that sets `review.countersign` fails to load; without the key, the shipped defaults above apply. Example (do not copy into traust.yaml until that core is pinned):
 
    ```yaml
    review:

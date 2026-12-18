@@ -65,7 +65,7 @@ is silent and terminal.** Every control below follows from it.
   configured severity cap: low/informational by default, and widening
   `claimed_severities` widens it. Refutations from validation runs can also
   auto-accept via `validation_refutation.auto_accept` (default off;
-  `false_positive` only), under the same audit sample. **Requires traust-core#642,** which this repository does not pin yet; until it does, the pinned core applies the shipped defaults and refuses a `review.countersign` key.
+  `false_positive` only), under the same audit sample. **Not yet available:** until traust pins a core with traust-core#642, a traust.yaml that sets `review.countersign` fails to load; without the key, the shipped defaults above apply.
 - **Two-person rule over execution proof:** once a finding carries a
   class-1 execution confirmation, re-asserting false positive requires
   **two distinct identity-verified humans** post-dating the proof. A
