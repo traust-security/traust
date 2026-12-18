@@ -353,12 +353,33 @@ six stacked controls:
    vote and confidence thresholds, the lower `audit_one_in`, the
    intersection of claimed severities, citations required if any level
    requires them and dissent allowed only if every level allows it.
-   Preflight reports unknown product or repository UUIDs and any
-   repository value looser than its floor. Refutations from validation
+   Once that core is pinned, a repository value looser than its floor
+   never takes effect (core applies the stricter of the two when it
+   records the decision), and preflight reports it, as it reports
+   unknown product or repository UUIDs. Refutations from validation
    runs can also auto-accept via `validation_refutation.auto_accept`
    (default off; `false_positive` only), still subject to the audit
    sample; `false` is its strictest value. A machine `not_affected` has no
-   auto-accept tier.
+   auto-accept tier. **Not yet available:** until traust pins a core with traust-core#642, a traust.yaml that sets `review.countersign` fails to load; without the key, the shipped defaults above apply. Example (do not copy into traust.yaml until that core is pinned):
+
+   ```yaml
+   review:
+     valve_salt_env: TRAUST_VALVE_SALT
+     countersign:
+       default:
+         false_positive:
+           auto_accept: {min_votes: 2, min_confidence: 8,
+                         claimed_severities: [low, informational],
+                         require_clean_citations: true, allow_dissent: false}
+         audit_one_in: 10
+         validation_refutation: {auto_accept: false}
+       products:            # registered product UUID -> conditions it changes
+         00000000-0000-4000-8000-000000000001:
+           false_positive: {auto_accept: false}
+       repositories:        # registered repository UUID; may only tighten
+         00000000-0000-4000-8000-000000000002:
+           audit_one_in: 1
+   ```
 4. **The refuted register.** Machine-refuted FPs are exported to
    `*-refuted-register.json` at triage-emission time
    (`emit_triage_ledger_events.py`; validation runs merge-append via

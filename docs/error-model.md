@@ -62,9 +62,10 @@ is silent and terminal.** Every control below follows from it.
   those auto-accepts (1 in 10 by default) is routed back into the human queue
   as an audit valve (fails closed to queueing everything when the salt is
   unset). The blast radius of a wrong dismissal at that tier is bounded by the
-  policy's severity cap. Refutations from validation runs can also auto-accept
-  via `validation_refutation.auto_accept` (default off; `false_positive` only),
-  under the same audit sample.
+  configured severity cap: low/informational by default, and widening
+  `claimed_severities` widens it. Refutations from validation runs can also
+  auto-accept via `validation_refutation.auto_accept` (default off;
+  `false_positive` only), under the same audit sample. **Not yet available:** until traust pins a core with traust-core#642, a traust.yaml that sets `review.countersign` fails to load; without the key, the shipped defaults above apply.
 - **Two-person rule over execution proof:** once a finding carries a
   class-1 execution confirmation, re-asserting false positive requires
   **two distinct identity-verified humans** post-dating the proof. A
