@@ -2353,7 +2353,7 @@ and known kind, never defaulting omitted kind); TP+weakness →
 `validity: confirmed, kind: weakness` with null severity, NOT
 `validity: hardening`. `false_positive` → a machine false positive,
 auto-accepted only when it meets the repository's countersign policy
-(`review.countersign` in traust.yaml; by default ≥2 concurring FP votes with
+(`review.countersign` in traust.yaml, from the core that ships traust-core#642; by default ≥2 concurring FP votes with
 no dissent, a clean citation lint, confidence ≥ 8 and a low / informational
 claimed severity, with a sample of auto-accepted ones going to a person);
 everything else awaits human countersign. `not_affected` → `validity: not_affected` (a real issue
