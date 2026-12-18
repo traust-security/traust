@@ -29,9 +29,27 @@
 
 # review:
 #   valve_salt_env: TRAUST_VALVE_SALT  # export to every process sharing this config
-#   # countersign: per-product and per-repository countersign policy, documented in
-#   # docs/disposition-ledger.md §6. It needs a traust-core that ships traust-core#642;
-#   # its example joins this file when traust pins that core.
+#   countersign:                       # when a machine refutation stands without a person
+#     default:                         # unset conditions keep core's shipped defaults
+#       false_positive:
+#         auto_accept:                 # or `false`: every machine false positive waits for a person
+#           min_votes: 2
+#           min_confidence: 8
+#           claimed_severities: [low, informational]
+#           require_clean_citations: true
+#           allow_dissent: false
+#       audit_one_in: 10               # 1 sends every auto-accepted refutation to a person
+#       validation_refutation:
+#         auto_accept: false           # true: a validation run's false positive also auto-accepts
+#     products:                        # registered product UUID -> conditions it changes
+#       00000000-0000-4000-8000-000000000001:
+#         false_positive: {auto_accept: false}
+#     repositories:                    # registered repository UUID; may only tighten
+#       00000000-0000-4000-8000-000000000002:
+#         audit_one_in: 1
+#   # Products are floors (a product's value is its own setting, else `default`); a repository
+#   # gets the strictest value across its products and may only tighten it. Preflight reports
+#   # unknown UUIDs and repository values looser than their floor. See disposition-ledger.md §6.
 #   # A machine not_affected always waits for a person.
 
 # ledger:                       # required for order-bound decision writers
