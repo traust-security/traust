@@ -106,8 +106,7 @@ Rules core enforces (you'll see them as refusals or in `status`):
   verdict directly; machine verdicts arrive as reports through their skills.
   Auto-accepted triage false positives stand without a countersign, with a
   salted sample queued for audit (1 in 10 by default; adopters set the bar and
-  the rate per product and repository in `review.countersign` once the pinned core
-  supports it; a repository may
+  the rate per product and repository in `review.countersign`; a repository may
   only tighten its products').
 - **Explicit evidence precedence, not identity.** Only the supplied E0–E3 grade
   establishes strength; an omitted grade stays unknown, including for humans.
