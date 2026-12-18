@@ -32,7 +32,14 @@ from pathlib import Path
 from typing import Any
 
 from traust_core.v1.context import CheckoutRequest, Context, Services
-from traust_core.v1.errors import NotFoundError, TraustError, ValidationError
+from traust_core.v1.errors import (
+    ConfigError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    TraustError,
+    ValidationError,
+)
 from traust_core.v1.models.artifacts import BelowRangeVerdictsArtifact
 from traust_core.v1.models.below_range import BelowRangeInput, BelowRangeStatus
 from traust_core.v1.models.common import Provenance
@@ -48,7 +55,13 @@ from traust_core.v1.models.dependencies import (
     Version,
     parse_advisory_identifier,
 )
-from traust_core.v1.models.operations import AssetRequest, JobResult, OrderReason
+from traust_core.v1.models.operations import (
+    AssetRequest,
+    DegradedKey,
+    JobResult,
+    OrderReason,
+    WorkerId,
+)
 from traust_core.v1.models.values import GitSha, HttpsRepoUrl
 from traust_core.v1.models.vocabulary import (
     Ecosystem,
@@ -66,8 +79,15 @@ from traust.cli._doors import (
     register_commit,
     run,
 )
+from traust.cli.groups.reporting import runtime_harness_version
 from traust.context import load
-from traust.ops.materializers import MANUAL, BelowRangePacketsMaterializer, ManifestSbomMaterializer
+from traust.ops.materializers import (
+    MANUAL,
+    BelowRangePacketsMaterializer,
+    ManifestSbomMaterializer,
+    _lease_conflict,
+    _order_id,
+)
 from traust.paths import HARNESS_ROOT
 from traust.registry.osv_urls import osv_access
 
@@ -228,12 +248,18 @@ def _analyze_commit(
     judged: list[str],
     feature_desc: str | None,
     checkout: _SharedCheckout | None = None,
+    *,
+    run_order_id: uuid.UUID | None = None,
+    worker: WorkerId | None = None,
+    lease_generation: int | None = None,
+    record_into: list[tuple[str, str, ImpactAnalysis]] | None = None,
 ) -> list[tuple[str, str, ImpactAnalysis]]:
     """Analyse one commit for one advisory and record each package version Core prepared:
     with `scan`, the commits its SBOMs leave undecided are cloned and the tiers run (once per
     commit when the caller shares a checkout)."""
     exposure = services.exposure
-    version = harness_version()
+    # the runtime's stamp, the one its reports carry (D45): never a pyproject read
+    version = runtime_harness_version()
     # Core prepares every applicable package for this commit.
     prepared = exposure.prepare(advisory_id, ref_id, judged=judged)
     if scan and any(p.evidence.classification(p.package.ecosystem) in UNDECIDED for p in prepared):
@@ -246,16 +272,23 @@ def _analyze_commit(
         finally:
             if own:
                 shared.release()
-    recorded = []
-    for item in prepared:
-        source = Provenance(
-            run_id=uuid.uuid4(),
-            source=SourceType.IMPACT_REPORT,
-            occurred_at=datetime.now(UTC),
-        )
-        doc = item.document(version, feature_desc)
-        done = exposure.record(ref_id, doc, source)
-        recorded.append((item.subject.repository_url, item.subject.sha, done))
+    # a caller under a lease names the records made before its loss: record into its list too
+    recorded: list[tuple[str, str, ImpactAnalysis]] = [] if record_into is None else record_into
+    # one scope, one transaction: every member lands whole, stamped with the scope's
+    # preparation time — the run's identity, which the fleet reads answer from the rows
+    docs = [item.document(version, feature_desc) for item in prepared]
+    done = exposure.record_scope(
+        ref_id,
+        prepared,
+        docs,
+        run_order_id=run_order_id,
+        worker=worker,
+        lease_generation=lease_generation,
+    )
+    recorded.extend(
+        (item.subject.repository_url, item.subject.sha, one)
+        for item, one in zip(prepared, done, strict=True)
+    )
     return recorded
 
 
@@ -753,6 +786,113 @@ def manifest_sbom(argv: list[str] | None = None) -> int:
     core = _core(args.config_home)
     materializer = ManifestSbomMaterializer(core.services(), core.config.forge_hosts)
     return materialize_repository(args, materializer)
+
+
+class ImpactEvidenceMaterializer:
+    """`impact_evidence` (foundry P6): for each tracked commit of one inventory repository, the
+    advisories core says it still needs an analysis verdict for (`evidence_due`), analysed at
+    that commit with every ready analyzer and recorded. One checkout per commit, shared by its
+    advisories; orders carry no advisory. A commit whose analysis fails degrades the order,
+    never the rest; a commit with nothing due is never checked out."""
+
+    asset = "impact_evidence"
+
+    def __init__(self, core: Context, services: Services) -> None:
+        self._core, self._services = core, services
+
+    def materialize(
+        self,
+        request: AssetRequest,
+        *,
+        worker: WorkerId | None = None,
+        lease_generation: int | None = None,
+    ) -> JobResult:
+        try:
+            url = HttpsRepoUrl.parse(request.partition or "", self._core.config.forge_hosts)
+            order_id = _order_id(request.run_id)
+        except (ValidationError, ValueError) as e:
+            print(f"run {request.run_id}: {OrderReason.BAD_REQUEST}: {e}", file=sys.stderr)
+            return JobResult.failed(OrderReason.BAD_REQUEST)
+        portfolio, exposure = self._services.portfolio, self._services.exposure
+        repo = portfolio.find_repository(url)
+        if repo is None or repo.id is None:
+            return JobResult.refused(OrderReason.NOT_FOUND)
+        heads = portfolio.tracked_refs_of(repo.id)
+        # one ask per pass: core forces a degraded head's re-analysis only when the
+        # running order sits in an Investigate batch — and one ask can refuse the whole pass
+        try:
+            due = exposure.evidence_due(
+                [head.id for head in heads if head.id is not None], run_order_id=order_id
+            )
+        except NotFoundError as e:
+            # the lease names an order core no longer knows: nothing can record under it
+            print(f"run {request.run_id}: {OrderReason.NOT_FOUND}: {e}", file=sys.stderr)
+            return JobResult.refused(OrderReason.NOT_FOUND)
+        except (ConfigError, ForbiddenError, ValidationError) as e:
+            print(f"run {request.run_id}: {OrderReason.BAD_REQUEST}: {e}", file=sys.stderr)
+            return JobResult.failed(OrderReason.BAD_REQUEST)
+        except (TraustError, OSError) as e:
+            print(f"run {request.run_id}: {OrderReason.SOURCE_UNAVAILABLE}: {e}", file=sys.stderr)
+            return JobResult.failed(OrderReason.SOURCE_UNAVAILABLE)
+        written: list[str] = []
+        failed = 0
+        for head in heads:
+            if head.id is None:
+                continue
+            due_at_head = due.get(head.id, ())
+            if not due_at_head:
+                continue
+            checkout = _SharedCheckout(self._core, self._services)
+            try:
+                for identifier in due_at_head:
+                    record = exposure.find_advisory(identifier)
+                    if record is None or record.advisory_id is None:
+                        continue
+                    recorded: list[tuple[str, str, ImpactAnalysis]] = []
+                    try:
+                        done = _analyze_commit(
+                            self._core,
+                            self._services,
+                            record.advisory_id,
+                            head.id,
+                            True,
+                            [],
+                            None,
+                            checkout,
+                            run_order_id=order_id,
+                            worker=worker,
+                            lease_generation=lease_generation,
+                            record_into=recorded,
+                        )
+                    except ConflictError as e:
+                        # the claim is no longer this order's: stop the run, naming every
+                        # analysis this commit recorded before the loss, never recording more
+                        written += [f"{identifier}@{head.sha}" for _ in recorded]
+                        return _lease_conflict(request, e, written)
+                    except (TraustError, OSError) as e:
+                        print(f"{identifier} at {head.sha}: {e}", file=sys.stderr)
+                        failed += 1
+                        continue
+                    written += [f"{identifier}@{head.sha}" for _ in done]
+            finally:
+                checkout.release()
+        if failed:
+            return JobResult.partly({DegradedKey.ERROR: failed}, tuple(written))
+        return JobResult.succeeded(written=tuple(written))
+
+
+def evidence(argv: list[str] | None = None) -> int:
+    ap = _parser(
+        "evidence",
+        "The impact_evidence asset's materializer: every advisory each tracked commit of an "
+        "inventory repository still needs an analysis verdict for, analysed there and recorded. "
+        "Prints the JobResult; its outcome is the exit code.",
+    )
+    ap.add_argument("--repo", required=True, help="https URL of an inventory repository")
+    add_materializer_lease_args(ap)
+    args = ap.parse_args(argv)
+    core = _core(args.config_home)
+    return materialize_repository(args, ImpactEvidenceMaterializer(core, core.services()))
 
 
 def below_range_scan(argv: list[str] | None = None) -> int:

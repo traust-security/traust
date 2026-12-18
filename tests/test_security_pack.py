@@ -37,6 +37,14 @@ def test_the_security_pack_loads_and_every_source_asset_has_a_cadence() -> None:
     assert all(assets[name]["trigger"].get("every") is not None for name in sources)
 
 
+def test_due_filtered_materializers_tick_every_hour() -> None:
+    """Both are due-filtered: a tick with nothing due does no fetch or checkout,
+    so the hour costs at most a due-query per repository."""
+    assets = _assets()
+    for name in ("manifest_sbom", "impact_evidence"):
+        assert assets[name]["trigger"].get("every") == "1h", name
+
+
 DIRECT_PLANNED = {
     "external_report_audit": ["repo_state"],
     "external_report_validation": ["external_report_audit"],
@@ -90,7 +98,11 @@ def test_only_claim_bound_doors_receive_the_original_generation() -> None:
     for name, asset in _assets().items():
         run = asset.get("run", [])
         door = tuple(run[3:5])
-        needs_worker = door in {("portfolio", "observe"), ("impact", "manifest-sbom")}
+        needs_worker = door in {
+            ("portfolio", "observe"),
+            ("impact", "manifest-sbom"),
+            ("impact", "evidence"),
+        }
         bound = needs_worker or door == ("portfolio", "event-validate")
         if door == ("session", "run"):
             skill = run[run.index("--skill") + 1]

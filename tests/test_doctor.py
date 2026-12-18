@@ -128,8 +128,9 @@ def _enable_writers(config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     load(config).local_issuer.mint("doctor-test", machine=True)
 
 
+# every declared tool is allowed (core builds the allowlist from external-tools.yaml): a
+# missing one is a PATH gap, never an allowlist one
 BARE_HOME_GAPS = [
-    "syft: not allowed -- add syft to process.allowed_binaries",
     "syft: not found on PATH (install it at the external-tools.yaml pin, syft >= 1.48.0)",
     *(
         f"config: `{key}` is not set -- set it in traust.yaml (copy traust.example.yaml to start)"
