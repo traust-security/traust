@@ -498,7 +498,9 @@ checkpoint from before this rule) counts as unknown. Copy only from these struct
 fields, never inferred, so Phase 3c's undetermined-filing rule holds for
 prepared input too; `category` = `occurrence.rule`; and **`fingerprint` +
 `fingerprint_algo` copied from `finding`, unchanged, onto the triage
-finding** (6e matches verdicts to recorded findings by them). Keep the
+finding** (6e matches verdicts to recorded findings by them): a path
+identity (`v3`, or an older `v1`/`v2`) or an advisory-keyed one
+(`exposure-v1`) alike, never rewritten to another version. Keep the
 item's `precedents` for 2g.
 
 For (D), keep input order when assigning the existing triage-local `fNNN`
