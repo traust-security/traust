@@ -22,7 +22,7 @@
 # --- Builder 0: govulncheck on its own stage, on the newest Go stream. govulncheck type-checks
 # the scanned packages with the go/types it was compiled with, so it refuses any module whose
 # go.mod asks for a newer Go ("package requires newer Go version go1.27 (application built with
-# go1.26)", seen live on etcd-io/etcd main). Build it with the newest Go a target may declare;
+# go1.26)"). Build it with the newest Go a target may declare;
 # skopeo stays on go-builder's 1.26 stream (1.27's net/http2 breaks its grpc, below).
 FROM registry.access.redhat.com/hi/go:1.27.5-builder@sha256:0790e95fdaa64998d8c7ae515ff61b92a5b1218b93ef78af9260d06813e73a2c AS govulncheck-builder
 USER 0

@@ -390,7 +390,8 @@ classification, not only the findings that `analyze` filed.
   keep them current (`traust impact sbom`) or the blast radius lies.
 - **`/secure-container-audit`** — sbom-grype CVE hits check the impact
   artifact for the repo's classification before promotion (a
-  `not_observed` at symbol level is dismissal evidence with citation).
+  `not_observed` at symbol level is cited as context, never dismissal: it
+  stays an open, unverified finding — CVSS D8a).
 - **`/secure-code-audit`** — K07 vulnerable-dependency findings cite the
   repo's classification + evidence block when an artifact covers the CVE.
 - **`/fleet-fix`** — the `affected`/`likely_affected` repo list is a

@@ -87,8 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     spec = group_ops[op]
-    if any(a == "--run-id" or a.startswith("--run-id=") for a in rest):
-        _install_logging(rest)  # an order the engine runs: core's decisions are logged
+    # an order the engine runs as a process (argv from sys.argv): core's decisions are logged.
+    # A caller passing argv runs in-process, where a process-wide stderr handler would outlive
+    # the caller's stream (a test's captured stderr), so it is never installed there.
+    if argv is None and any(a == "--run-id" or a.startswith("--run-id=") for a in rest):
+        _install_logging(rest)
 
     if getattr(spec, "passthrough_argv", False):
         pre = argparse.ArgumentParser(

@@ -79,6 +79,7 @@ from traust.cli._doors import (
     register_commit,
     run,
 )
+from traust.cli.groups.reporting import runtime_harness_version
 from traust.context import load
 from traust.ops.materializers import (
     MANUAL,
@@ -257,7 +258,8 @@ def _analyze_commit(
     with `scan`, the commits its SBOMs leave undecided are cloned and the tiers run (once per
     commit when the caller shares a checkout)."""
     exposure = services.exposure
-    version = harness_version()
+    # the runtime's stamp, the one its reports carry (D45): never a pyproject read
+    version = runtime_harness_version()
     # Core prepares every applicable package for this commit.
     prepared = exposure.prepare(advisory_id, ref_id, judged=judged)
     if scan and any(p.evidence.classification(p.package.ecosystem) in UNDECIDED for p in prepared):

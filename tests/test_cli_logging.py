@@ -4,9 +4,14 @@ process logs core's decisions instead of dropping them."""
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
+
+from traust.cli.__main__ import main
 
 
 def test_a_cli_process_logs_cores_records_to_stderr(tmp_path: Path) -> None:
@@ -44,3 +49,17 @@ def test_an_unreadable_config_leaves_the_operation_to_report_it(tmp_path: Path) 
     )
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert (done.returncode, done.stdout.strip()) == (0, "ran")
+
+
+def test_an_in_process_call_never_installs_a_process_wide_handler(tmp_path: Path) -> None:
+    """main(argv) runs inside its caller: a stderr handler bound to the caller's stream would
+    outlive it (pytest closes its captured stderr), so only a process entry (argv from
+    sys.argv) installs core's logging."""
+    home = tmp_path / "config"
+    home.mkdir()
+    (home / "traust.yaml").write_text(f"home: {tmp_path / 'home'}\nlogging:\n  outputs: [stderr]\n")
+    before = list(logging.getLogger().handlers), list(logging.getLogger("traust").handlers)
+    with pytest.raises(SystemExit):
+        main(["util", "redact", "--config-home", str(home), "--run-id", "r1"])
+    after = list(logging.getLogger().handlers), list(logging.getLogger("traust").handlers)
+    assert after == before
