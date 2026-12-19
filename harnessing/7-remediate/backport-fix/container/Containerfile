@@ -12,7 +12,7 @@
 #       --amalgamator /path/to/amalgamator
 
 # Pinned by digest (ubi9/ubi:latest resolved 2026-11-06); bump deliberately.
-FROM registry.access.redhat.com/ubi9/ubi@sha256:1963e00991088221a3405be7eb315a3dbc0be0f1f7440f0bd537d481cf33c83e
+FROM registry.access.redhat.com/ubi9/ubi@sha256:35c93b76060e80aa3c44d2581b35e8d8bc1273e49af5fcb26de3ddf0c8d2c61c
 
 ARG GO_VERSION=1.23.8
 # Verified SHA-256 of the official go.dev archive, per architecture. A missing

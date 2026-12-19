@@ -29,6 +29,28 @@
       "commitMessageSuffix": "in traust"
     },
     {
+      "description": "Keep the go.mod go directive current with Go patch releases; Renovate does not propose these updates by default",
+      "matchManagers": ["gomod"],
+      "matchDepNames": ["go"],
+      "matchDepTypes": ["golang"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Keep the Go toolchain (go directive and hi/go builder image) on its current minor; major and minor updates are manual",
+      "matchDatasources": ["golang-version", "docker"],
+      "matchDepNames": ["go", "registry.access.redhat.com/hi/go"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    },
+    {
+      "description": "Group hi/go builder image updates with Go dependency updates",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["registry.access.redhat.com/hi/go"],
+      "groupName": "Go dependencies",
+      "groupSlug": "go-dependencies-traust",
+      "commitMessageSuffix": "in traust"
+    },
+    {
       "description": "Group Python dependencies minor, patch and digest updates",
       "matchManagers": ["pep621", "pip_requirements"],
       "matchUpdateTypes": ["digest", "minor", "patch"],
