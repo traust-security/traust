@@ -55,11 +55,11 @@ def test_the_amalgamator_layer_is_the_complete_hash_pinned_set():
     reqs = _requirements("requirements-amalgamator.txt")
     assert all(hashes for _, hashes in reqs.values())
     top = {
-        "pyyaml": "6.0.3",
+        "pyyaml": "6.0.4",
         "colorama": "0.4.6",
-        "claude-agent-sdk": "0.2.161",
-        "litellm": "1.103.9",
-        "anthropic": "1.13.0",
+        "claude-agent-sdk": "0.2.191",
+        "litellm": "1.113.2",
+        "anthropic": "2.20.0",
         "google-auth": None,
     }
     for name, version in top.items():

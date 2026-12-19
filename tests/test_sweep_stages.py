@@ -8,15 +8,18 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from traust_core.v1.context import Locations
 from traust_core.v1.errors import ConfigError, NotFoundError
-from traust_core.v1.models.detection_quality import RuleMining, RulePack
+from traust_core.v1.models.detection_quality import RuleMining, RulePack, TruePositive
+from traust_core.v1.models.operations import JobResult
 from traust_core.v1.models.rule_mining import (
     Attention,
     LaneDelta,
@@ -239,6 +242,19 @@ def test_cached_emit_materializes_at_a_fresh_export_root(
     assert quality.emit_sweep.calls == [(RID, False)]
 
 
+# the lane's stages stand in for the full run; the corpus is two TPs so the streaming write
+# has records to emit before the simulated publish failure strikes.
+def _tp() -> TruePositive:
+    return TruePositive(
+        finding_id=uuid4(),
+        repository_id=uuid4(),
+        cwe="CWE-693",
+        severity="medium",
+        language="python",
+        title="t",
+    )
+
+
 def lane(attention: bool = False, failed: bool = False, delta: bool = True) -> RuleLane:
     stages = (
         LaneStage(stage="mine", status=StageStatus.OK, summary="mined"),
@@ -275,6 +291,14 @@ def test_the_lane_writes_its_reports_and_keeps_its_exit_codes(
     quality.rule_lane = Door(result)
     rc, out, err = call(sweep.call_rule_lane, out=None, draft_limit=6, skip_sweep=False)
     assert rc == code
+    # the runner records the claimed command's outcome from the last stdout line: it must
+    # parse as a JobResult — anything else is recorded runner-crashed whatever the exit code.
+    job = json.loads(out.strip().splitlines()[-1])
+    assert job["outcome"] == ("failed" if (result.failed or result.delta is None) else "succeeded")
+    # a stage that failed answers runner-crashed; a completed lane answers succeeded
+    assert job.get("reason") == (
+        "runner-crashed" if (result.failed or result.delta is None) else None
+    )
     metrics = tmp_path / "pt" / "metrics" / "rule-mining"
     assert "[mine] mined" in out
     if result.delta is None:
@@ -320,8 +344,102 @@ def test_the_lane_rechecks_the_config_homes_allowlist(
 
 def test_a_lane_core_refuses_is_exit_2(quality: SimpleNamespace, tmp_path: Path) -> None:
     quality.rule_lane = Door(ConfigError("no object store configured"))
-    rc, _, err = call(sweep.call_rule_lane, out=tmp_path, draft_limit=6, skip_sweep=False)
+    rc, out, err = call(sweep.call_rule_lane, out=tmp_path, draft_limit=6, skip_sweep=False)
     assert rc == 2 and "object store" in err
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "bad_request")
+
+
+def test_a_startup_refusal_still_answers_with_a_failed_job_result(
+    quality: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # load() refuses a bad config with SystemExit(2) after printing its diagnostic; the
+    # claim must not be left without a structured answer on stdout.
+    def refusing_load(home: Path | None, **kw: Any) -> Any:
+        print("traust.yaml not resolvable: bad config", file=sys.stderr)
+        raise SystemExit(2)
+
+    monkeypatch.setattr(sweep, "load", refusing_load)
+    rc, out, err = call(sweep.call_rule_lane, out=None, draft_limit=6, skip_sweep=False)
+    assert rc == 2 and "bad config" in err
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "bad_request")
+
+
+def test_an_unresolvable_default_location_answers_with_a_failed_job_result(
+    quality: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the scheduled asset passes no --out; the progress-tracker lookup refusing with
+    # SystemExit(2) must reach the same failed-JobResult boundary, not a bare exit.
+    def missing_tracker(core: Any) -> Path:
+        print("progress_tracker is not configured", file=sys.stderr)
+        raise SystemExit(2)
+
+    monkeypatch.setattr(sweep, "progress_tracker_dir", missing_tracker)
+    quality.rule_lane = Door(lane())
+    rc, out, err = call(sweep.call_rule_lane, out=None, draft_limit=6, skip_sweep=False)
+    assert rc == 2 and "progress_tracker" in err
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "bad_request")
+
+
+def test_an_unwritable_output_path_answers_with_a_failed_job_result(
+    quality: SimpleNamespace, tmp_path: Path
+) -> None:
+    # --out naming an existing regular file: every artifact write fails; the lane must
+    # not report success and must answer with one failed JobResult.
+    blocker = tmp_path / "blocker"
+    blocker.write_text("occupied")
+    quality.rule_lane = Door(lane())
+    rc, out, err = call(sweep.call_rule_lane, out=blocker, draft_limit=6, skip_sweep=False)
+    assert rc == 2 and "could not be written" in err
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "runner-crashed")
+
+
+def test_an_interrupted_corpus_write_keeps_the_published_file(
+    quality: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the corpus is replaced atomically only after the temp file completes; a failure
+    # mid-write removes the temp file and leaves the published corpus untouched.
+    out_dir = tmp_path / "o"
+    out_dir.mkdir()
+    published = out_dir / "tp-corpus.jsonl"
+    published.write_text('{"sentinel": "complete"}\n')
+    run = lane()
+    mining = RuleMining(pack=RulePack(name="traust", version="1"), corpus=(_tp(), _tp()))
+    run = RuleLane(
+        stages=run.stages,
+        mining=mining,
+        delta=run.delta,
+        mining_report=run.mining_report,
+        delta_report=run.delta_report,
+    )
+    quality.rule_lane = Door(run)
+    real_replace = Path.replace
+
+    def boom(self: Path, target: Any) -> Path:
+        if str(target).endswith("tp-corpus.jsonl"):
+            raise OSError("simulated crash during publish")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", boom)
+    rc, out, err = call(sweep.call_rule_lane, out=out_dir, draft_limit=6, skip_sweep=False)
+    assert rc == 2 and "could not be written" in err
+    assert published.read_text() == '{"sentinel": "complete"}\n'
+    assert not list(out_dir.glob(".tp-corpus.jsonl.tmp.*"))
+    assert (j := JobResult.model_validate_json(out.strip().splitlines()[-1])) and (
+        j.outcome.value,
+        j.reason.value,
+    ) == ("failed", "runner-crashed")
 
 
 EXPECTED = {
