@@ -34,7 +34,7 @@
 #     1.26.12-builder builds both govulncheck and skopeo cleanly.
 # Bump this digest (staying on a stream both tools build under, and a -builder variant) when a
 # future pin needs it.
-FROM registry.access.redhat.com/hi/go:1.26.12-builder@sha256:a52ca68d6ff33238bf9bce39ca48c20d9f1dbdfde442a62731dac0d1a891ee6f AS go-builder
+FROM registry.access.redhat.com/hi/go:1.26.12-builder@sha256:4e0adef349602c2552914e761b782107416b24cdb67e453bafc11d862bb3f00e AS go-builder
 USER 0
 RUN mkdir -p /out
 ARG SKOPEO_VERSION
