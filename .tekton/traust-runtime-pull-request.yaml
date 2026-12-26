@@ -8,7 +8,30 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "true"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "main"
+    # Build traust-runtime on a PR only when the PR changes its inputs (same list as
+    # the push pipeline — mirror any path change here in .tekton/traust-runtime-push.yaml,
+    # including .containerignore which changes the Buildah context),
+    # plus this pipeline file: unlike the push pipeline, PR builds keep the self-trigger
+    # so mintmaker's konflux-refs PRs (task bundle digest bumps) exercise the new
+    # bundles here, before the push pipelines go quiet on merge.
+    pipelinesascode.tekton.dev/on-cel-expression: |-
+      event == "pull_request" && target_branch == "main"
+      && ( "Containerfile.runtime".pathChanged()
+      || "scripts/containerfile-build-args.py".pathChanged()
+      || "pyproject.toml".pathChanged()
+      || "uv.lock".pathChanged()
+      || "requirements.txt".pathChanged()
+      || "LICENSE".pathChanged()
+      || "NOTICE".pathChanged()
+      || "src/**".pathChanged()
+      || "LICENSES/**".pathChanged()
+      || "harnessing/**".pathChanged()
+      || "packs/**".pathChanged()
+      || "config/**".pathChanged()
+      || "docs/**".pathChanged()
+      || "bin/**".pathChanged()
+      || ".containerignore".pathChanged()
+      || ".tekton/traust-runtime-pull-request.yaml".pathChanged() )
   labels:
     appstudio.openshift.io/application: traust
     appstudio.openshift.io/component: traust-runtime
