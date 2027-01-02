@@ -16,8 +16,12 @@
 # computes the pin-set hash):
 #   ./scripts/build-toolchain-image.sh --tools-only
 #
-# Rebuilt only when a tool pin traust-core ships advances (weekly at most); traust-runtime
-# rebuilds on every merge regardless and layers FROM this image by digest.
+# Rebuilt only when its inputs change — a tool-pin advance traust-core ships (weekly at
+# most, arriving here as a pyproject.toml/uv.lock bump), a change to this file or the pin
+# scripts, or a mintmaker base-image digest bump. Konflux enforces exactly that via the
+# path filter in .tekton/traust-tools-push.yaml (and its pull-request counterpart): any
+# new build input must be added there. When this image does rebuild, it nudges traust-runtime, whose own
+# filter (.tekton/traust-runtime-push.yaml) mirrors Containerfile.runtime's COPY set.
 
 # --- Builder 1: Go-sourced tools needing a newer Go than the pinned runtime Go, or build tags
 # plain `go install` can't express. Red Hat's hi/go (Enterprise Contract: only RH-registry

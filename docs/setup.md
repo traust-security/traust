@@ -305,6 +305,26 @@ The runtime build fetches Python packages at the commit SHAs in
 `pyproject.toml`/`uv.lock`; sibling repositories are not required. Scanner
 versions and the pin-set hash come from traust-core's shipped `external-tools.yaml`.
 
+In Konflux, each component builds only when its inputs change (`pathChanged()`
+path filters in the `.tekton/*-push.yaml` `on-cel-expression`): `traust-tools` on
+`Containerfile.tools`, the pin scripts, or `pyproject.toml`/`uv.lock` (how pin
+advances arrive here); `traust-runtime` on `Containerfile.runtime` and its COPY
+set (`src/`, `harnessing/`, `packs/`, `config/`, `docs/`, `bin/`, `LICENSE*`,
+`pyproject.toml`, `uv.lock`, `requirements.txt`); the data-only `traust` on its
+own COPY set (`Containerfile`, `version.args`, the payload directories,
+`LICENSE*`, `pyproject.toml`, `requirements.txt`). All three filters also include
+`.containerignore`, since it changes the build context Buildah uses. A tools rebuild nudges
+`traust-runtime` (mintmaker opens a PR bumping `TOOLS_IMAGE` in
+`Containerfile.runtime`), which triggers the runtime build through its own
+filter. Push filters deliberately exclude the `.tekton` pipeline files —
+mintmaker's konflux reference bumps are validated by the pull-request builds —
+so a deliberate rebuild is triggered from the Konflux UI
+(`trigger-pac-build`). The data-only `traust` pull-request build is a required
+check, so it runs on every PR to `main` with no path filter; the runtime and
+tools pull-request builds keep their input path filters plus the self-trigger.
+When a Containerfile gains a new COPY path, add it to its component's path
+filters.
+
 ```bash
 ./scripts/build-toolchain-image.sh                      # both images, tagged by pin hash / commit
 ./scripts/build-toolchain-image.sh --tools-only          # traust-toolchain only, e.g. to publish a pin advance
@@ -371,6 +391,26 @@ extends `traust-toolchain` with osv-scanner and its offline database
 The runtime build fetches Python packages at the commit SHAs in
 `pyproject.toml`/`uv.lock`; sibling repositories are not required. Scanner
 versions and the pin-set hash come from traust-core's shipped `external-tools.yaml`.
+
+In Konflux, each component builds only when its inputs change (`pathChanged()`
+path filters in the `.tekton/*-push.yaml` `on-cel-expression`): `traust-tools` on
+`Containerfile.tools`, the pin scripts, or `pyproject.toml`/`uv.lock` (how pin
+advances arrive here); `traust-runtime` on `Containerfile.runtime` and its COPY
+set (`src/`, `harnessing/`, `packs/`, `config/`, `docs/`, `bin/`, `LICENSE*`,
+`pyproject.toml`, `uv.lock`, `requirements.txt`); the data-only `traust` on its
+own COPY set (`Containerfile`, `version.args`, the payload directories,
+`LICENSE*`, `pyproject.toml`, `requirements.txt`). All three filters also include
+`.containerignore`, since it changes the build context Buildah uses. A tools rebuild nudges
+`traust-runtime` (mintmaker opens a PR bumping `TOOLS_IMAGE` in
+`Containerfile.runtime`), which triggers the runtime build through its own
+filter. Push filters deliberately exclude the `.tekton` pipeline files —
+mintmaker's konflux reference bumps are validated by the pull-request builds —
+so a deliberate rebuild is triggered from the Konflux UI
+(`trigger-pac-build`). The data-only `traust` pull-request build is a required
+check, so it runs on every PR to `main` with no path filter; the runtime and
+tools pull-request builds keep their input path filters plus the self-trigger.
+When a Containerfile gains a new COPY path, add it to its component's path
+filters.
 
 ```bash
 ./scripts/build-toolchain-image.sh                      # both images, tagged by pin hash / commit

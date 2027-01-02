@@ -8,7 +8,25 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "true"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "main"
+    # Build traust-tools on a PR only when the PR changes its inputs (same list as the
+    # push pipeline — mirror any path change here in .tekton/traust-tools-push.yaml):
+    #   - Containerfile.tools: the recipe
+    #   - scripts/opengrep-release.sh: COPY'd into the build
+    #   - scripts/containerfile-build-args.py: generates the pin build args
+    #   - pyproject.toml / uv.lock: how pin advances (traust-core rev bumps) reach this repo
+    #   - .containerignore: changes the Buildah build context
+    #   - this pipeline file: unlike the push pipeline, PR builds keep the self-trigger
+    #     so mintmaker's konflux-refs PRs (task bundle digest bumps) exercise the new
+    #     bundles here, before the push pipelines go quiet on merge.
+    pipelinesascode.tekton.dev/on-cel-expression: |-
+      event == "pull_request" && target_branch == "main"
+      && ( "Containerfile.tools".pathChanged()
+      || "scripts/opengrep-release.sh".pathChanged()
+      || "scripts/containerfile-build-args.py".pathChanged()
+      || "pyproject.toml".pathChanged()
+      || "uv.lock".pathChanged()
+      || ".containerignore".pathChanged()
+      || ".tekton/traust-tools-pull-request.yaml".pathChanged() )
   labels:
     appstudio.openshift.io/application: traust
     appstudio.openshift.io/component: traust-tools

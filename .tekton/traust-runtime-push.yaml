@@ -7,7 +7,34 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "false"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "main"
+    # Rebuild traust-runtime only when its inputs change (Konflux "preventing redundant
+    # rebuilds" pattern) — exactly what Containerfile.runtime COPYs plus its build
+    # machinery and .containerignore (which changes the Buildah context):
+    #   - Containerfile.runtime: the recipe (including mintmaker base-image digest
+    #     bumps and the nudge PRs that update TOOLS_IMAGE in it)
+    #   - scripts/containerfile-build-args.py: feeds the TOOLCHAIN_HASH label
+    #   - pyproject.toml / uv.lock / requirements.txt / LICENSE / NOTICE / src/ /
+    #     LICENSES/: the Python stack and metadata the app-builder stage installs
+    #   - harnessing/ / packs/ / config/ / docs/ / bin/: the harness payload
+    # A new COPY path must be added here. Deliberately NOT the pipeline file itself —
+    # see the note in .tekton/traust-tools-push.yaml.
+    pipelinesascode.tekton.dev/on-cel-expression: |-
+      event == "push" && target_branch == "main"
+      && ( "Containerfile.runtime".pathChanged()
+      || "scripts/containerfile-build-args.py".pathChanged()
+      || "pyproject.toml".pathChanged()
+      || "uv.lock".pathChanged()
+      || "requirements.txt".pathChanged()
+      || "LICENSE".pathChanged()
+      || "NOTICE".pathChanged()
+      || "src/**".pathChanged()
+      || "LICENSES/**".pathChanged()
+      || "harnessing/**".pathChanged()
+      || "packs/**".pathChanged()
+      || "config/**".pathChanged()
+      || "docs/**".pathChanged()
+      || "bin/**".pathChanged()
+      || ".containerignore".pathChanged() )
   labels:
     appstudio.openshift.io/application: traust
     appstudio.openshift.io/component: traust-runtime

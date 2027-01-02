@@ -7,7 +7,26 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "false"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "main"
+    # Rebuild traust-tools only when its inputs change (Konflux "preventing redundant
+    # rebuilds" pattern), including .containerignore which changes the Buildah context,
+    # so the tools component no longer nudges traust-runtime on
+    # every merge:
+    #   - Containerfile.tools: the recipe (including mintmaker base-image digest bumps)
+    #   - scripts/opengrep-release.sh: COPY'd into the build
+    #   - scripts/containerfile-build-args.py: generates the pin build args
+    #   - pyproject.toml / uv.lock: how pin advances (traust-core rev bumps) reach this repo
+    # Deliberately NOT this pipeline file: mintmaker's konflux-refs bundle bumps touch
+    # .tekton/ constantly (15% of merges) and would keep re-triggering builds and
+    # runtime nudges. Those PRs are validated pre-merge by the pull-request pipeline,
+    # which keeps the self-trigger.
+    pipelinesascode.tekton.dev/on-cel-expression: |-
+      event == "push" && target_branch == "main"
+      && ( "Containerfile.tools".pathChanged()
+      || "scripts/opengrep-release.sh".pathChanged()
+      || "scripts/containerfile-build-args.py".pathChanged()
+      || "pyproject.toml".pathChanged()
+      || "uv.lock".pathChanged()
+      || ".containerignore".pathChanged() )
   labels:
     appstudio.openshift.io/application: traust
     appstudio.openshift.io/component: traust-tools

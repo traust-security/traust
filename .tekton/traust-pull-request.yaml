@@ -8,7 +8,14 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "true"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "main"
+    # Build the data-only traust image on every PR to main: this pipeline is a
+    # required check, so it must run (and report) no matter which paths the PR
+    # touches — a path filter here would leave the required check pending on PRs
+    # outside its list. The push pipeline (.tekton/traust-push.yaml) keeps its
+    # input filter, so merges still rebuild the image only when its inputs
+    # actually change.
+    pipelinesascode.tekton.dev/on-cel-expression: |-
+      event == "pull_request" && target_branch == "main"
   labels:
     appstudio.openshift.io/application: traust
     appstudio.openshift.io/component: traust
